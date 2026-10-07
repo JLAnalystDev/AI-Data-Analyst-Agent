@@ -1,0 +1,34 @@
+# Exact dependency versions verified by Phase 23 on CPython 3.14.5 (Windows).
+#
+# Purpose: reproducibility. requirements.txt holds open ranges for normal
+# installs; this file pins the direct dependencies to the versions the full test
+# suite was actually executed against, so a regression can be reproduced
+# exactly instead of guessed at.
+#
+#   pip install -r requirements-verified.txt
+#
+# Only direct dependencies are pinned. Transitive dependencies are deliberately
+# left unpinned: pinning them would freeze resolver internals that this project
+# does not control and would silently break other platforms.
+#
+# Verified baseline: python -m pytest -q  ->  344 passed in 258.83s
+# Regenerate after an intentional dependency change with:
+#   python -m pip list --format=freeze
+# then keep only the direct dependencies listed in requirements.txt.
+#
+# Not pinned here: the PostgreSQL driver (psycopg), which is not installed and
+# not exercised by the current architecture. See requirements.txt.
+
+matplotlib==3.11.1
+numpy==2.5.2
+openai==3.7.0
+openpyxl==3.1.5
+pandas==3.0.5
+pypdf==6.19.0
+pytest==9.1.1
+reportlab==5.0.1
+scipy==1.18.1
+seaborn==0.13.2
+SQLAlchemy==2.1.0
+streamlit==1.63.0
+xlrd==2.0.2

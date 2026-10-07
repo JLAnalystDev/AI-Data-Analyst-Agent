@@ -1,0 +1,60 @@
+.venv/
+data/analysis_history.db
+__pycache__/
+.pytest_cache/
+.env
+.env.*
+!.env.example
+.env.local
+*.pyc
+*.py[cod]
+*.pyo
+*.pyd
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.mypy_cache/
+.pyre/
+# Generated reports embed dataset-derived content (may contain PII); never track them.
+reports/output/
+
+# --- Phase 23 (deployment / CI) --------------------------------------------
+# Phase 23 verification output is evidence for the deployment report, not
+# transient noise, so it is re-included against the blanket *.log rule above.
+!phase23/*.log
+
+# Generated benchmark inputs and scratch databases are multi-hundred-megabyte
+# artifacts. Tracking them would bloat every clone and every CI runner image.
+# Regenerate with: python -m benchmarks.datagen
+benchmarks/work/*.csv
+benchmarks/work/*.db
+benchmarks/work/*.json
+benchmarks/work/raw/
+benchmarks/work/reports/
+
+# Local runtime data: SQLite databases, uploaded datasets, probe DBs.
+# data/analysis_history.db is kept as an explicit line above (asserted by
+# tests/test_phase20_security.py). The patterns below generalize it so no
+# runtime database or uploaded dataset is committed. .gitkeep files preserve
+# required empty directories on fresh clones.
+data/*
+!data/.gitkeep
+!data/raw/
+!data/processed/
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+data/*.db
+
+# Runtime logs only. NOTE: logs/ also holds tracked source (config.py,
+# telemetry.py), so a blanket logs/* rule must NEVER be used here.
+logs/*.log
+
+# SQLite sidecar files and local Streamlit state
+*.db
+*.db-wal
+*.db-shm
+.streamlit/

@@ -1,0 +1,501 @@
+{
+  "benchmark": [
+    {
+      "class": "kpi_change",
+      "dimension": null,
+      "evidence": {
+        "change": -13401.379140800393,
+        "change_pct": -52.49,
+        "direction": "declined",
+        "end": "2024-07-31",
+        "end_value": 12131.375144535694,
+        "metric": "Sales",
+        "rows_analyzed": 2500,
+        "start": "2024-06-30",
+        "start_value": 25532.754285336086
+      },
+      "factors": {
+        "business_relevance": 0.9,
+        "confidence": 0.877,
+        "data_quality": 0.9,
+        "magnitude": 1.0,
+        "novelty": 1.0,
+        "practical_significance": 0.9,
+        "statistical_evidence": 0.672
+      },
+      "finding": "Sales declined by -13,401 (52.5%) between 2024-06-30 and 2024-07-31 in the monthly series (55 periods analyzed).",
+      "metric": "Sales",
+      "period": "2024-06-30:2024-07-31",
+      "rank": 1,
+      "score": 0.8973,
+      "title": "Sales declined by 52.5% between 2024-06-30 and 2024-07-31"
+    },
+    {
+      "class": "outlier",
+      "dimension": null,
+      "evidence": {
+        "iqr": 269.23276477278637,
+        "lower_fence": -281.2367,
+        "max_iqr_deviation": 24.978,
+        "median": 221.6845,
+        "method": "1.5x IQR",
+        "metric": "Sales",
+        "most_extreme_value": 6946.4979,
+        "n_rows": 2500,
+        "outlier_count": 157,
+        "upper_fence": 795.6944
+      },
+      "factors": {
+        "business_relevance": 0.9,
+        "confidence": 0.877,
+        "data_quality": 0.9,
+        "magnitude": 1.0,
+        "novelty": 1.0,
+        "practical_significance": 0.9,
+        "statistical_evidence": 0.672
+      },
+      "finding": "Sales has 157 outlier(s) beyond the 1.5x IQR fences (-281.24, 795.69); the most extreme value is 6,946.50, 25.0 IQRs from the median (221.68).",
+      "metric": "Sales",
+      "period": null,
+      "rank": 2,
+      "score": 0.8973,
+      "title": "Sales contains 157 outlier value(s)"
+    },
+    {
+      "class": "outlier",
+      "dimension": null,
+      "evidence": {
+        "iqr": 74.9583780383351,
+        "lower_fence": -150.2233,
+        "max_iqr_deviation": 13.385,
+        "median": 0.9038,
+        "method": "1.5x IQR",
+        "metric": "Profit",
+        "most_extreme_value": 1004.2385,
+        "n_rows": 2500,
+        "outlier_count": 170,
+        "upper_fence": 149.6103
+      },
+      "factors": {
+        "business_relevance": 0.9,
+        "confidence": 0.877,
+        "data_quality": 0.9,
+        "magnitude": 1.0,
+        "novelty": 0.85,
+        "practical_significance": 0.9,
+        "statistical_evidence": 0.672
+      },
+      "finding": "Profit has 170 outlier(s) beyond the 1.5x IQR fences (-150.22, 149.61); the most extreme value is 1,004.24, 13.4 IQRs from the median (0.90).",
+      "metric": "Profit",
+      "period": null,
+      "rank": 3,
+      "score": 0.8899,
+      "title": "Profit contains 170 outlier value(s)"
+    },
+    {
+      "class": "kpi_change",
+      "dimension": null,
+      "evidence": {
+        "change": -1656.5371898001117,
+        "change_pct": -182.04,
+        "direction": "declined",
+        "end": "2022-06-30",
+        "end_value": -746.553635958205,
+        "metric": "Profit",
+        "rows_analyzed": 2500,
+        "start": "2022-05-31",
+        "start_value": 909.9835538419067
+      },
+      "factors": {
+        "business_relevance": 0.9,
+        "confidence": 0.877,
+        "data_quality": 0.9,
+        "magnitude": 1.0,
+        "novelty": 0.7,
+        "practical_significance": 0.9,
+        "statistical_evidence": 0.672
+      },
+      "finding": "Profit declined by -1,657 (182.0%) between 2022-05-31 and 2022-06-30 in the monthly series (55 periods analyzed).",
+      "metric": "Profit",
+      "period": "2022-05-31:2022-06-30",
+      "rank": 4,
+      "score": 0.8823,
+      "title": "Profit declined by 182.0% between 2022-05-31 and 2022-06-30"
+    },
+    {
+      "class": "unusual_distribution",
+      "dimension": null,
+      "evidence": {
+        "mean": 314.2155,
+        "median": 221.6845,
+        "metric": "Sales",
+        "n_rows": 2500,
+        "skewness": 5.5537
+      },
+      "factors": {
+        "business_relevance": 0.9,
+        "confidence": 0.867,
+        "data_quality": 0.9,
+        "magnitude": 1.0,
+        "novelty": 1.0,
+        "practical_significance": 0.8,
+        "statistical_evidence": 0.672
+      },
+      "finding": "Sales is right-skewed (skewness = 5.55, mean = 314.22, median = 221.68).",
+      "metric": "Sales",
+      "period": null,
+      "rank": 5,
+      "score": 0.8759,
+      "title": "Sales has a right-skewed distribution"
+    },
+    {
+      "class": "large_movement",
+      "dimension": null,
+      "evidence": {
+        "change": 93.0,
+        "change_pct": 90.29,
+        "direction": "increased",
+        "end": "2022-09-30",
+        "end_value": 196.0,
+        "metric": "Quantity",
+        "rows_analyzed": 2500,
+        "start": "2022-08-31",
+        "start_value": 103.0
+      },
+      "factors": {
+        "business_relevance": 0.5,
+        "confidence": 0.877,
+        "data_quality": 0.9,
+        "magnitude": 1.0,
+        "novelty": 0.85,
+        "practical_significance": 0.9,
+        "statistical_evidence": 0.672
+      },
+      "finding": "Quantity increased by 93 (90.3%) between 2022-08-31 and 2022-09-30 in the monthly series (55 periods analyzed).",
+      "metric": "Quantity",
+      "period": "2022-08-31:2022-09-30",
+      "rank": 6,
+      "score": 0.8498,
+      "title": "Quantity increased by 90.3% between 2022-08-31 and 2022-09-30"
+    },
+    {
+      "class": "large_movement",
+      "dimension": null,
+      "evidence": {
+        "change": 8.35,
+        "change_pct": 100.0,
+        "direction": "increased",
+        "end": "2022-09-30",
+        "end_value": 16.7,
+        "metric": "Discount",
+        "rows_analyzed": 2500,
+        "start": "2022-08-31",
+        "start_value": 8.35
+      },
+      "factors": {
+        "business_relevance": 0.5,
+        "confidence": 0.877,
+        "data_quality": 0.9,
+        "magnitude": 1.0,
+        "novelty": 0.55,
+        "practical_significance": 0.9,
+        "statistical_evidence": 0.672
+      },
+      "finding": "Discount increased by 8 (100.0%) between 2022-08-31 and 2022-09-30 in the monthly series (55 periods analyzed).",
+      "metric": "Discount",
+      "period": "2022-08-31:2022-09-30",
+      "rank": 7,
+      "score": 0.8348,
+      "title": "Discount increased by 100.0% between 2022-08-31 and 2022-09-30"
+    },
+    {
+      "class": "strong_association",
+      "dimension": null,
+      "evidence": {
+        "left": "Discount",
+        "method": "pearson",
+        "n": 2500,
+        "p_value": 0.0,
+        "r": -0.6738,
+        "r_abs": 0.6738,
+        "right": "Profit"
+      },
+      "factors": {
+        "business_relevance": 0.9,
+        "confidence": 0.847,
+        "data_quality": 0.9,
+        "magnitude": 0.674,
+        "novelty": 1.0,
+        "practical_significance": 0.6,
+        "statistical_evidence": 1.0
+      },
+      "finding": "Discount and Profit show a inverse association (r = 0.67, Bonferroni-adjusted p = 0, n = 2500). This describes association and does not establish causation.",
+      "metric": "Discount & Profit",
+      "period": null,
+      "rank": 8,
+      "score": 0.7843,
+      "title": "Discount and Profit are strongly associated"
+    }
+  ],
+  "tricky": [
+    {
+      "class": "concentration",
+      "dimension": "Region",
+      "evidence": {
+        "basis": "total_share",
+        "dimension": "Region",
+        "metric": "Sales",
+        "second_group": "East",
+        "second_share_pct": 24.59,
+        "top_group": "West",
+        "top_share_pct": 75.0
+      },
+      "factors": {
+        "business_relevance": 0.9,
+        "confidence": 0.767,
+        "data_quality": 0.9,
+        "magnitude": 0.75,
+        "novelty": 0.7,
+        "practical_significance": 0.8,
+        "statistical_evidence": 0.591
+      },
+      "finding": "Region is concentrated: West accounts for 75.0% of total Sales (24.6% for the next largest group).",
+      "metric": "Sales",
+      "period": null,
+      "rank": 1,
+      "score": 0.7587,
+      "title": "West alone holds 75.0% of total Sales"
+    },
+    {
+      "class": "outlier",
+      "dimension": null,
+      "evidence": {
+        "iqr": 10.0,
+        "lower_fence": -5.0,
+        "max_iqr_deviation": 4.0,
+        "median": 10.0,
+        "method": "1.5x IQR",
+        "metric": "Profit",
+        "most_extreme_value": 50.0,
+        "n_rows": 247,
+        "outlier_count": 4,
+        "upper_fence": 35.0
+      },
+      "factors": {
+        "business_relevance": 0.9,
+        "confidence": 0.762,
+        "data_quality": 0.9,
+        "magnitude": 0.8,
+        "novelty": 1.0,
+        "practical_significance": 0.6,
+        "statistical_evidence": 0.591
+      },
+      "finding": "Profit has 4 outlier(s) beyond the 1.5x IQR fences (-5.00, 35.00); the most extreme value is 50.00, 4.0 IQRs from the median (10.00).",
+      "metric": "Profit",
+      "period": null,
+      "rank": 2,
+      "score": 0.748,
+      "title": "Profit contains 4 outlier value(s)"
+    },
+    {
+      "class": "concentration",
+      "dimension": "Region",
+      "evidence": {
+        "basis": "total_share",
+        "dimension": "Region",
+        "metric": "Profit",
+        "second_group": "East",
+        "second_share_pct": 23.26,
+        "top_group": "West",
+        "top_share_pct": 70.93
+      },
+      "factors": {
+        "business_relevance": 0.9,
+        "confidence": 0.755,
+        "data_quality": 0.9,
+        "magnitude": 0.709,
+        "novelty": 0.55,
+        "practical_significance": 0.8,
+        "statistical_evidence": 0.591
+      },
+      "finding": "Region is concentrated: West accounts for 70.9% of total Profit (23.3% for the next largest group).",
+      "metric": "Profit",
+      "period": null,
+      "rank": 3,
+      "score": 0.7371,
+      "title": "West alone holds 70.9% of total Profit"
+    },
+    {
+      "class": "unusual_distribution",
+      "dimension": null,
+      "evidence": {
+        "mean": 13.9271,
+        "median": 10.0,
+        "metric": "Profit",
+        "n_rows": 247,
+        "skewness": 2.8051
+      },
+      "factors": {
+        "business_relevance": 0.9,
+        "confidence": 0.681,
+        "data_quality": 0.9,
+        "magnitude": 0.561,
+        "novelty": 1.0,
+        "practical_significance": 0.5,
+        "statistical_evidence": 0.591
+      },
+      "finding": "Profit is right-skewed (skewness = 2.81, mean = 13.93, median = 10.00).",
+      "metric": "Profit",
+      "period": null,
+      "rank": 4,
+      "score": 0.6441,
+      "title": "Profit has a right-skewed distribution"
+    },
+    {
+      "class": "concentration",
+      "dimension": "Segment",
+      "evidence": {
+        "basis": "total_share",
+        "dimension": "Segment",
+        "metric": "Sales",
+        "second_group": "Corporate",
+        "second_share_pct": 49.18,
+        "top_group": "Consumer",
+        "top_share_pct": 50.41
+      },
+      "factors": {
+        "business_relevance": 0.9,
+        "confidence": 0.664,
+        "data_quality": 0.9,
+        "magnitude": 0.504,
+        "novelty": 1.0,
+        "practical_significance": 0.5,
+        "statistical_evidence": 0.591
+      },
+      "finding": "Segment is concentrated: Consumer accounts for 50.4% of total Sales (49.2% for the next largest group).",
+      "metric": "Sales",
+      "period": null,
+      "rank": 5,
+      "score": 0.6245,
+      "title": "Consumer alone holds 50.4% of total Sales"
+    },
+    {
+      "class": "data_quality_risk",
+      "dimension": null,
+      "evidence": {
+        "details": {
+          "flagged_issues": [
+            "6 exact duplicate rows found."
+          ],
+          "identifier_columns": {},
+          "row_count": 6
+        },
+        "message": "6 exact duplicate rows were found in the dataset.",
+        "type": "duplicate_rows"
+      },
+      "factors": {
+        "business_relevance": 0.4,
+        "confidence": 0.667,
+        "data_quality": 0.8,
+        "magnitude": 0.5,
+        "novelty": 1.0,
+        "practical_significance": 0.7,
+        "statistical_evidence": 0.591
+      },
+      "finding": "Data quality risk: 6 exact duplicate rows were found in the dataset.",
+      "metric": "duplicate_rows",
+      "period": null,
+      "rank": 6,
+      "score": 0.6087,
+      "title": "Data quality risk: duplicate_rows"
+    },
+    {
+      "class": "concentration",
+      "dimension": "Segment",
+      "evidence": {
+        "basis": "total_share",
+        "dimension": "Segment",
+        "metric": "Profit",
+        "second_group": "Corporate",
+        "second_share_pct": 46.51,
+        "top_group": "Consumer",
+        "top_share_pct": 47.67
+      },
+      "factors": {
+        "business_relevance": 0.9,
+        "confidence": 0.655,
+        "data_quality": 0.9,
+        "magnitude": 0.477,
+        "novelty": 0.85,
+        "practical_significance": 0.5,
+        "statistical_evidence": 0.591
+      },
+      "finding": "Segment is concentrated: Consumer accounts for 47.7% of total Profit (46.5% for the next largest group).",
+      "metric": "Profit",
+      "period": null,
+      "rank": 7,
+      "score": 0.6075,
+      "title": "Consumer alone holds 47.7% of total Profit"
+    },
+    {
+      "class": "kpi_change",
+      "dimension": null,
+      "evidence": {
+        "change": -1100.0,
+        "change_pct": -16.42,
+        "direction": "declined",
+        "end": "2023-02-28",
+        "end_value": 5600.0,
+        "metric": "Sales",
+        "rows_analyzed": 247,
+        "start": "2023-01-31",
+        "start_value": 6700.0
+      },
+      "factors": {
+        "business_relevance": 0.9,
+        "confidence": 0.621,
+        "data_quality": 0.9,
+        "magnitude": 0.328,
+        "novelty": 1.0,
+        "practical_significance": 0.6,
+        "statistical_evidence": 0.591
+      },
+      "finding": "Sales declined by -1,100 (16.4%) between 2023-01-31 and 2023-02-28 in the monthly series (8 periods analyzed).",
+      "metric": "Sales",
+      "period": "2023-01-31:2023-02-28",
+      "rank": 8,
+      "score": 0.5852,
+      "title": "Sales declined by 16.4% between 2023-01-31 and 2023-02-28"
+    },
+    {
+      "class": "kpi_change",
+      "dimension": null,
+      "evidence": {
+        "change": -70.0,
+        "change_pct": -15.56,
+        "direction": "declined",
+        "end": "2023-02-28",
+        "end_value": 380.0,
+        "metric": "Profit",
+        "rows_analyzed": 247,
+        "start": "2023-01-31",
+        "start_value": 450.0
+      },
+      "factors": {
+        "business_relevance": 0.9,
+        "confidence": 0.616,
+        "data_quality": 0.9,
+        "magnitude": 0.311,
+        "novelty": 0.7,
+        "practical_significance": 0.6,
+        "statistical_evidence": 0.591
+      },
+      "finding": "Profit declined by -70 (15.6%) between 2023-01-31 and 2023-02-28 in the monthly series (8 periods analyzed).",
+      "metric": "Profit",
+      "period": "2023-01-31:2023-02-28",
+      "rank": 9,
+      "score": 0.5644,
+      "title": "Profit declined by 15.6% between 2023-01-31 and 2023-02-28"
+    }
+  ]
+}

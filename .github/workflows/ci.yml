@@ -1,0 +1,161 @@
+# Phase 23 - CI validation for the AI Data Analyst Agent.
+#
+# STATUS: this workflow is configuration intended for execution by GitHub
+# Actions. It has been validated locally (YAML parses, every referenced path and
+# command exists and was executed locally), but it has NOT been executed by
+# GitHub Actions, because the repository is not a git remote. See
+# phase23/PHASE23_REPORT.md.
+#
+# What it enforces, in order: dependency install, dependency consistency
+# (pip check), byte-compilation, a deployment readiness preflight, the complete
+# test suite with no failure suppression, and finally a real application smoke
+# test that boots Streamlit and probes its health endpoint.
+#
+# The workflow fails on the first broken step. There is no `continue-on-error`
+# and no test filter anywhere in this file.
+
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+# Read-only token: CI never needs write access to the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.14 is the only version verified so far (Phase 23 baseline:
+        # 344 passed on CPython 3.14.5). Add a version here only after CI
+        # proves it green; do not claim unsupported versions in documentation.
+        python-version: ['3.14']
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-verified.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Verify dependency consistency
+        run: python -m pip check
+
+      - name: Byte-compile all application and test code
+        run: |
+          python -m compileall -q \
+            app.py history.py healthcheck.py \
+            agent analyzer auth domain logs persistence reports services ui \
+            tests benchmarks
+
+      - name: Deployment readiness preflight
+        run: |
+          python healthcheck.py --json > readiness.json
+          cat readiness.json
+
+      - name: Run test suite
+        run: |
+          set -o pipefail
+          python -m pytest -q --junitxml=pytest-report.xml | tee pytest.log
+
+      - name: Upload verification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-artifacts-py${{ matrix.python-version }}
+          if-no-files-found: warn
+          path: |
+            pytest.log
+            pytest-report.xml
+            readiness.json
+
+  smoke:
+    name: Application smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: test
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Preflight before boot
+        run: python healthcheck.py
+
+      - name: Boot Streamlit and probe liveness
+        run: |
+          set -euo pipefail
+          python -m streamlit run app.py \
+            --server.headless true \
+            --server.address 127.0.0.1 \
+            --server.port 8501 \
+            --server.fileWatcherType none \
+            > streamlit.log 2>&1 &
+          echo "STREAMLIT_PID=$!" >> "$GITHUB_ENV"
+
+          for attempt in $(seq 1 30); do
+            if python healthcheck.py --live --quiet; then
+              echo "Streamlit reported healthy after ${attempt} attempt(s)."
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "::error::Streamlit did not become healthy within 60 seconds."
+          cat streamlit.log
+          exit 1
+
+      - name: Show application log
+        if: failure()
+        run: cat streamlit.log
+
+      - name: Stop Streamlit
+        if: always()
+        run: |
+          if [ -n "${STREAMLIT_PID:-}" ]; then
+            kill "$STREAMLIT_PID" || true
+            wait "$STREAMLIT_PID" 2>/dev/null || true
+          fi
+
+      - name: Upload application log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-streamlit-log
+          if-no-files-found: warn
+          path: streamlit.log

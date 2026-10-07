@@ -1,0 +1,48 @@
+# Runtime and test dependencies for the AI Data Analyst Agent.
+#
+# Ranges are intentionally open-ended so a fresh install resolves the current
+# compatible release. The exact versions this repository was verified against
+# are recorded in requirements-verified.txt; install that file when you need
+# bit-for-bit reproduction of the verified environment instead of the range set.
+#
+# Every entry below is imported by the application or its test suite. A
+# repository-wide search (94 project .py files) found zero references to
+# plotly, so it was removed in Phase 23 rather than installed for nothing.
+
+# --- Data processing -------------------------------------------------------
+pandas>=2.1.0
+numpy>=1.26.0
+
+# --- Statistics (required: analyzer/inferential.py) -------------------------
+scipy>=1.11.0
+
+# --- Application framework -------------------------------------------------
+streamlit>=1.32.0
+
+# --- Charts rendered by app.py ---------------------------------------------
+matplotlib>=3.8.0
+seaborn>=0.13.0
+
+# --- AI interpretation (optional at runtime: agent/llm_client.py falls back
+#     to a deterministic summary when openai or a key is absent) ------------
+openai>=1.0.0
+
+# --- Spreadsheet import/export (analyzer/loader.py, app.py) ---------------
+openpyxl>=3.1.0
+xlrd>=2.0.1
+
+# --- Report generation -----------------------------------------------------
+reportlab>=4.0.0
+# Optional PDF readability verifier (reports/generator.py, tests).
+pypdf>=3.17.0
+
+# --- Persistence and multi-tenancy ----------------------------------------
+sqlalchemy>=2.0.44
+# PostgreSQL driver. NOT installed by default: the architecture ships with
+# SQLite and SQLAlchemy, and no PostgreSQL code path is exercised by the test
+# suite. Install this only when DATABASE_URL targets PostgreSQL, e.g.
+#   pip install "psycopg[binary]>=3.3.0"
+# psycopg[binary]>=3.3.0
+
+# --- Test suite ------------------------------------------------------------
+pytest>=8.0.0

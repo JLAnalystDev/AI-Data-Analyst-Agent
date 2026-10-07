@@ -1,0 +1,38 @@
+# Phase 23: keep the build context minimal and never ship secrets.
+#
+# Anything ignored here is still present in the developer's working tree; this
+# file only controls what is sent to the Docker daemon.
+
+# Version control and CI
+.git/
+.github/
+.gitignore
+
+# Virtual environments and Python caches
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+
+# Local configuration and secrets - .env must never enter an image
+.env
+.env.local
+
+# Tests, benchmarks, and documentation are not needed to serve the app
+tests/
+benchmarks/
+docs/
+phase23/
+*.md
+
+# Runtime state that must come from a volume, never from the image
+data/
+logs/*.log
+reports/output/
+*.db
+*.db-wal
+*.db-shm

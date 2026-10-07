@@ -1,0 +1,31 @@
+# Phase 23 - project configuration for the AI Data Analyst Agent.
+#
+# Scope note (deliberate, documented in phase23/PHASE23_REPORT.md):
+# This repository is a Streamlit *application*, not a distributable library.
+# There is no packaging step, no `pip install .` target, and no wheel/sdist to
+# publish, so this file intentionally contains no [project] table and does not
+# duplicate the dependency list from requirements.txt. Doing so would create a
+# second source of truth for dependencies and an unverified `requires-python`
+# claim.
+#
+# The only machine-consumed configuration in this file is pytest's.
+# Python version policy: the verified interpreter is CPython 3.14.5 (see
+# requirements-verified.txt); CI exercises 3.14 only. No other version is claimed
+# as supported until CI proves it.
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+# The project root must be importable because the test suite imports top-level
+# application packages (analyzer, services, persistence, agent, ...). Before
+# this file existed, only `python -m pytest` worked, because that is the only
+# invocation that puts the current directory on sys.path. `pythonpath` makes
+# the root explicit so `pytest`, `python -m pytest`, and CI all behave the same.
+pythonpath = ["."]
+# Tests live in tests/ only. benchmarks/ contains benchmark harnesses and
+# generated artifacts and must never be collected as a test suite.
+testpaths = ["tests"]
+addopts = [
+    "-ra",
+    "--strict-markers",
+    "--strict-config",
+]
