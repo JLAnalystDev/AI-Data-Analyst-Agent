@@ -21,11 +21,10 @@ A deterministic-first, AI-assisted data analytics platform built with Python and
 ### Clone Repository
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/jamesloydtapdasan-beep/AI-Data-Analyst-Agent.git
 cd AI-Data-Analyst-Agent
 ```
 
-TODO: replace <repository-url> after the first push
 
 ### Create Virtual Environment
 
