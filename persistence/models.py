@@ -67,6 +67,7 @@ class DatasetRecord(Base):
 
     __tablename__ = "datasets"
 
+    tenant_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=DEFAULT_TENANT_ID)
     dataset_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     filename: Mapped[str] = mapped_column(String(512), nullable=False)
     rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -80,7 +81,6 @@ class DatasetRecord(Base):
     created_at: Mapped[str] = mapped_column(String(64), nullable=False)
     metadata_json: Mapped[Dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
-    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, default=DEFAULT_TENANT_ID, index=True)
 
 
 class AnalysisRun(Base):

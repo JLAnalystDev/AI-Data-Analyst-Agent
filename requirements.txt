@@ -12,6 +12,8 @@
 # --- Data processing -------------------------------------------------------
 pandas>=2.1.0
 numpy>=1.26.0
+# Parquet conversion cache for uploaded Excel files (services/dataset_cache.py).
+pyarrow>=15.0.0
 
 # --- Statistics (required: analyzer/inferential.py) -------------------------
 scipy>=1.11.0

@@ -5,10 +5,21 @@ import os
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-try:
-    from openai import OpenAI
-except ImportError:  # pragma: no cover
-    OpenAI = None
+# ``openai`` is a heavy import; it is loaded lazily on first use so app startup
+# stays fast when no API key is configured. Tests may monkeypatch this name.
+OpenAI = None
+
+
+def _openai_class() -> Any:
+    global OpenAI
+    if OpenAI is not None:
+        return OpenAI
+    try:
+        from openai import OpenAI as _OpenAI
+    except ImportError:  # pragma: no cover
+        return None
+    OpenAI = _OpenAI
+    return OpenAI
 
 
 _MODEL_PRICES_PER_1K_TOKENS: Dict[str, Dict[str, float]] = {
@@ -112,8 +123,9 @@ class OpenAIAnalysisClient:
         self.last_usage: Dict[str, Any] = {}
         self.client = None
 
-        if OpenAI is not None and self.api_key:
-            self.client = OpenAI(api_key=self.api_key, timeout=self.timeout, max_retries=1)
+        openai_cls = _openai_class() if self.api_key else None
+        if openai_cls is not None:
+            self.client = openai_cls(api_key=self.api_key, timeout=self.timeout, max_retries=1)
 
     def summarize_analysis(self, analysis_payload: Dict[str, Any]) -> str:
         if self.client is None:

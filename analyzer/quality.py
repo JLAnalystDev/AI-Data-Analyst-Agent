@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List
 
 import pandas as pd
@@ -199,3 +200,122 @@ def missingness_impact(
         "difference": difference,
         "difference_pct": difference_pct,
     }
+
+
+_SUGGESTED_FIXES = {
+    "missing_values": (
+        "Fill or impute the missing values, drop incomplete rows, "
+        "or confirm the gaps are expected for those segments."
+    ),
+    "duplicate_rows": (
+        "Remove exact duplicate rows (for example with drop_duplicates) "
+        "after confirming which record is authoritative."
+    ),
+    "duplicate_ids": (
+        "Investigate the identifier column for duplicate values and "
+        "correct or deduplicate the source records."
+    ),
+    "duplicate_columns": (
+        "Rename the duplicated column names so every field is uniquely addressable."
+    ),
+}
+_DEFAULT_FIX = "Review the affected data and apply the appropriate cleaning step."
+
+
+def _records_preview(frame: pd.DataFrame, limit: int = 100) -> List[Dict[str, Any]]:
+    """Return up to ``limit`` rows as JSON-safe records for display."""
+    if frame.empty:
+        return []
+    trimmed = frame.head(limit)
+    data = trimmed.astype(object).where(pd.notna(trimmed), None)
+    records = data.to_dict("records")
+    for record in records:
+        for key, value in record.items():
+            if isinstance(value, str) and len(value) > 200:
+                record[key] = value[:200] + "…"
+    return records
+
+
+def describe_issues(
+    df: pd.DataFrame,
+    issues: List[Dict[str, Any]],
+    sample_limit: int = 100,
+) -> List[Dict[str, Any]]:
+    """Build display-ready detail for each detected issue.
+
+    This only describes issues produced by :func:`run_quality_checks`; it does
+    not run any additional detection. Each entry carries the affected columns,
+    affected row count, a suggested fix, a missing-value breakdown where
+    relevant, and a preview of up to ``sample_limit`` affected rows.
+    """
+    details: List[Dict[str, Any]] = []
+    for issue in issues or []:
+        issue_type = issue.get("type") or "unknown"
+        message = issue.get("message") or ""
+        extra = issue.get("details") or {}
+        entry: Dict[str, Any] = {
+            "type": issue_type,
+            "affected_columns": [],
+            "affected_rows": None,
+            "suggested_fix": _SUGGESTED_FIXES.get(issue_type, _DEFAULT_FIX),
+            "missing_breakdown": [],
+            "sample": [],
+        }
+
+        if issue_type == "missing_values":
+            breakdown = []
+            for group in ("unexplained", "structural"):
+                for col, info in (extra.get(group) or {}).items():
+                    breakdown.append(
+                        {
+                            "column": col,
+                            "missing_count": info.get("missing_count"),
+                            "missing_pct": info.get("missing_pct"),
+                            "explanation": info.get("explanation"),
+                        }
+                    )
+            breakdown.sort(key=lambda item: -(item.get("missing_count") or 0))
+            entry["missing_breakdown"] = breakdown
+            columns = [item["column"] for item in breakdown]
+            entry["affected_columns"] = columns
+            if columns:
+                mask = df[columns].isna().any(axis=1)
+                entry["affected_rows"] = int(mask.sum())
+                entry["sample"] = _records_preview(df.loc[mask], sample_limit)
+
+        elif issue_type == "duplicate_rows":
+            entry["affected_columns"] = [str(col) for col in df.columns]
+            row_count = extra.get("row_count")
+            entry["affected_rows"] = (
+                int(row_count) if row_count is not None else int(df.duplicated().sum())
+            )
+            entry["sample"] = _records_preview(
+                df.loc[df.duplicated(keep=False)], sample_limit
+            )
+
+        elif issue_type == "duplicate_ids":
+            match = re.search(r"'([^']+)'", message)
+            column = match.group(1) if match else None
+            if column and column in df.columns:
+                entry["affected_columns"] = [column]
+                mask = df[column].duplicated(keep=False)
+                entry["affected_rows"] = int(mask.sum())
+                entry["sample"] = _records_preview(df.loc[mask], sample_limit)
+
+        elif issue_type == "duplicate_columns":
+            entry["affected_columns"] = [
+                str(col) for col in (extra.get("duplicate_columns") or [])
+            ]
+
+        details.append(entry)
+
+    return details
+
+
+__all__ = [
+    "check_duplicates",
+    "describe_issues",
+    "generate_duplicate_quality_checks",
+    "missingness_impact",
+    "run_quality_checks",
+]

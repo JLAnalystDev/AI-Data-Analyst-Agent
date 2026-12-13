@@ -73,7 +73,7 @@ class PersistenceService:
         if not isinstance(payload, (bytes, bytearray)):
             raise TypeError("dataset payload must be bytes")
         suffix = ".csv" if file_type in {"csv", "tsv"} else ".xlsx" if file_type in {"xlsx", "xls"} else ".csv"
-        storage_key = self.store.save(dataset_id, bytes(payload), suffix=suffix)
+        storage_key = self.store.save(dataset_id, bytes(payload), suffix=suffix, tenant_id=tenant_id)
         record = DatasetRecord(
             dataset_id=dataset_id,
             filename=filename,

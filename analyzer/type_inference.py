@@ -172,6 +172,90 @@ def _full_numeric(series: pd.Series) -> Tuple[pd.Series, int, int, List[Any]]:
     return numbers, checked, failures, _failure_samples(series, numbers)
 
 
+# (dayfirst, fallback) explicit-format pairs mirroring what
+# ``pd.to_datetime(format="mixed", dayfirst=True)`` does per value: it tries the
+# day-first reading first and falls back to the month-first reading when that
+# is invalid (e.g. "2023-12-13" stays Dec 13 while "2023-12-01" becomes Jan 12).
+# A pair is only used when every plausible value parses under one of the two
+# formats AND the coalesced result matches the mixed parser on a verification
+# sample, so output is identical; anything ambiguous stays on the reference
+# path.
+_DATETIME_FORMAT_PAIRS = [
+    ("%Y-%d-%m", "%Y-%m-%d"),
+    ("%Y-%d-%m %H:%M:%S", "%Y-%m-%d %H:%M:%S"),
+    ("%Y-%d-%m %H:%M", "%Y-%m-%d %H:%M"),
+    ("%d/%m/%Y", "%m/%d/%Y"),
+    ("%d/%m/%Y %H:%M:%S", "%m/%d/%Y %H:%M:%S"),
+    ("%d/%m/%Y %H:%M", "%m/%d/%Y %H:%M"),
+    ("%d-%m-%Y", "%m-%d-%Y"),
+    ("%d.%m.%Y", "%m.%d.%Y"),
+    ("%Y/%d/%m", "%Y/%m/%d"),
+    ("%d/%m/%y", "%m/%d/%y"),
+]
+
+# Probe size for the cheap per-family coverage check, and the number of
+# evenly-spaced values cross-checked against the reference parser.
+_PROBE_SAMPLE = 5000
+_EXACT_VERIFY_SAMPLE = 4000
+
+
+def _to_datetime(values: pd.Series, fmt: str) -> pd.Series:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return pd.to_datetime(values, format=fmt, errors="coerce")
+
+
+def _try_exact_datetime(candidate: pd.Series) -> Optional[pd.Series]:
+    """Fast path for columns whose values all fit one date-format family.
+
+    Returns ``None`` unless a (dayfirst, fallback) pair covers every plausible
+    value *and* its coalesced output reproduces the ``format="mixed"`` +
+    ``dayfirst`` reference on a verification sample (values and dtype).
+    Otherwise the mixed parser is used unchanged.
+    """
+    values = candidate.dropna()
+    if values.empty:
+        return None
+    total = len(values)
+
+    probe_step = max(1, total // _PROBE_SAMPLE)
+    probe = values.iloc[::probe_step][:_PROBE_SAMPLE]
+    verify_step = max(1, total // _EXACT_VERIFY_SAMPLE)
+    verify_pos = list(range(0, total, verify_step))[:_EXACT_VERIFY_SAMPLE]
+    verify_values = values.iloc[verify_pos]
+    positions = candidate.notna().to_numpy().nonzero()[0]
+
+    for day_fmt, fallback_fmt in _DATETIME_FORMAT_PAIRS:
+        probe_day = _to_datetime(probe, day_fmt)
+        probe_fb = _to_datetime(probe, fallback_fmt)
+        if not bool((probe_day.notna() | probe_fb.notna()).all()):
+            continue
+
+        day_full = _to_datetime(values, day_fmt)
+        fb_full = _to_datetime(values, fallback_fmt)
+        covered = day_full.notna() | fb_full.notna()
+        if int(covered.sum()) != total:
+            continue
+        combined = day_full.where(day_full.notna(), fb_full)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            reference = pd.to_datetime(
+                verify_values, errors="coerce", dayfirst=DATETIME_DAYFIRST, format="mixed"
+            )
+        fast_verify = combined.iloc[verify_pos]
+        same_values = bool(
+            ((fast_verify == reference) | (fast_verify.isna() & reference.isna())).all()
+        )
+        if not (same_values and str(fast_verify.dtype) == str(reference.dtype)):
+            continue
+
+        result = pd.Series(pd.NaT, index=candidate.index, dtype=combined.dtype)
+        result.iloc[positions] = combined.to_numpy()
+        return result.astype(reference.dtype)
+    return None
+
+
 def _full_datetime(series: pd.Series) -> Tuple[pd.Series, int, int, List[Any]]:
     """Convert the whole column. Returns (parsed, checked, failures, samples)."""
     text = series.astype("string")
@@ -179,11 +263,14 @@ def _full_datetime(series: pd.Series) -> Tuple[pd.Series, int, int, List[Any]]:
     # date only by guessing ("1,2,3") is counted as a parse failure and reported
     # instead of being silently reinterpreted.
     plausible = text.str.contains(_DATETIME_CANDIDATE_RE, na=False)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        parsed = pd.to_datetime(
-            text.where(plausible), errors="coerce", dayfirst=DATETIME_DAYFIRST, format="mixed"
-        )
+    candidate = text.where(plausible)
+    parsed = _try_exact_datetime(candidate)
+    if parsed is None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            parsed = pd.to_datetime(
+                candidate, errors="coerce", dayfirst=DATETIME_DAYFIRST, format="mixed"
+            )
     checked = int(series.notna().sum())
     failures = checked - int(pd.Series(parsed, index=series.index).notna().sum())
     return parsed, checked, failures, _failure_samples(series, parsed)

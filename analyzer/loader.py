@@ -443,6 +443,15 @@ def load_dataset(uploaded_file: Any, config: Optional[DatasetSafetyConfig] = Non
     else:
         df = _safe_read_excel(payload, name)
 
+    return finalize_dataset(df, name, config)
+
+
+def finalize_dataset(df: pd.DataFrame, name: str, config: DatasetSafetyConfig) -> pd.DataFrame:
+    """Apply the shared post-parse pipeline to an already-parsed dataframe.
+
+    Used by :func:`load_dataset` for freshly parsed CSV/Excel payloads and by
+    the Parquet fast path, which skips re-parsing the original workbook.
+    """
     # Recover from a CSV that was mis-imported (into Excel, or otherwise)
     # such that every row is trapped as raw delimited text in one column.
     if _looks_like_trapped_delimited_text(df):
@@ -468,6 +477,11 @@ def load_dataset(uploaded_file: Any, config: Optional[DatasetSafetyConfig] = Non
     # profiler and AI context surface.
     df, _inference_report = infer_column_types(df)
     return df
+
+
+def read_excel_frame(payload: bytes, name: str) -> pd.DataFrame:
+    """Parse an Excel payload into a raw dataframe (pre-finalization)."""
+    return _safe_read_excel(payload, name)
 
 
 def build_ai_context(
@@ -551,6 +565,8 @@ __all__ = [
     "DatasetSafetyConfig",
     "validate_uploaded_file",
     "load_dataset",
+    "finalize_dataset",
+    "read_excel_frame",
     "build_ai_context",
     "detect_pii_like_fields",
     "detect_prompt_injection",

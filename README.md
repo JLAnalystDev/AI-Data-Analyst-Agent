@@ -8,7 +8,7 @@ A deterministic-first, AI-assisted data analytics platform built with Python and
 
 ## Why This Is Interesting
 
-- **Deterministic-first agent.** Numbers come from deterministic Python analytics functions; the AI interprets, explains, and recommends from tool-produced evidence.
+- **Deterministic-first agent.** Every number comes from validated Python analytics functions. The AI never calculates; it explains, recommends, and answers from tool-produced evidence.
 - **Claim-gated synthesis.** A `ClaimValidator` checks AI-generated claims against the deterministic evidence ledger, and recoverable failures trigger a bounded replanning pass (`max_replans=2`) — claims that fail validation are rejected or replanned rather than shown.
 - **Evidence you can inspect.** Every chat response carries its evidence and an expandable execution trace (tool used, routing rationale, status, timing).
 - **Security hygiene by default.** Markdown-sink escaping, PII redaction before LLM calls, fail-closed file loading, and per-user/per-tenant isolation when auth is enabled.
@@ -21,10 +21,11 @@ A deterministic-first, AI-assisted data analytics platform built with Python and
 ### Clone Repository
 
 ```bash
-git clone https://github.com/jamesloydtapdasan-beep/AI-Data-Analyst-Agent.git
+git clone <repository-url>
 cd AI-Data-Analyst-Agent
 ```
 
+TODO: replace <repository-url> after the first push
 
 ### Create Virtual Environment
 

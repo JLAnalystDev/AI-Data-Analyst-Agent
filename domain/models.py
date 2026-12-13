@@ -187,6 +187,7 @@ class AnalysisProject:
     status: str = "complete"
     profile: Dict[str, Any] = field(default_factory=dict)
     issues: List[Dict[str, Any]] = field(default_factory=list)
+    issue_details: List[Dict[str, Any]] = field(default_factory=list)
     stats: Dict[str, Any] = field(default_factory=dict)
     charts: List[Dict[str, Any]] = field(default_factory=list)
     insights: str = ""

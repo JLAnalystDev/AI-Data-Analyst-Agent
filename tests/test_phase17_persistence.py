@@ -369,7 +369,7 @@ def test_retention_purges_expired_datasets(service, tmp_path):
     from persistence.models import DatasetRecord
 
     with db.session_scope() as session:
-        row = session.get(DatasetRecord, ds_id)
+        row = session.get(DatasetRecord, ("default", ds_id))
         row.retention_expires_at = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat()
     assert store.exists(ds_id)
 

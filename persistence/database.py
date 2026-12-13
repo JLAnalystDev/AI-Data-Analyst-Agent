@@ -1,16 +1,19 @@
 from __future__ import annotations
 
 import os
+import shutil
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Iterator, Optional
 
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.engine.url import make_url
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from .models import Base, DEFAULT_TENANT_ID
+from .models import Base, DEFAULT_TENANT_ID, DatasetRecord
 
 DEFAULT_DATABASE_URL = "sqlite:///data/analysis_history.db"
 
@@ -66,6 +69,7 @@ class Database:
     def create_all(self) -> None:
         Base.metadata.create_all(self.engine)
         _migrate_ownership_columns(self.engine)
+        _migrate_datasets_pk(self.engine)
 
     def session(self) -> Session:
         return self._session_factory()
@@ -106,6 +110,57 @@ def _migrate_ownership_columns(engine: Engine) -> None:
                     text(f"UPDATE {table} SET tenant_id = :tenant WHERE tenant_id IS NULL OR tenant_id = ''"),
                     {"tenant": DEFAULT_TENANT_ID},
                 )
+
+
+def _backup_sqlite_file(engine: Engine) -> Optional[Path]:
+    """Copy the SQLite database file aside before a destructive migration."""
+    if engine.dialect.name != "sqlite":
+        return None
+    db_path = make_url(engine.url).database
+    if not db_path or db_path == ":memory:":
+        return None
+    src = Path(db_path)
+    if not src.exists():
+        return None
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    backup = src.with_name(f"{src.name}.bak-{stamp}")
+    shutil.copy2(src, backup)
+    return backup
+
+
+def _migrate_datasets_pk(engine: Engine) -> None:
+    """Rebuild ``datasets`` with composite PK ``(tenant_id, dataset_id)``.
+
+    The original table keyed rows by the dataset fingerprint alone, so two
+    organizations uploading identical content overwrote each other's row.
+    SQLite cannot alter a primary key in place, so the table is renamed,
+    recreated from the current model, and repopulated inside one transaction.
+    A timestamped backup of the database file is written first; non-SQLite
+    backends are skipped (their schema is managed externally).
+    """
+    if engine.dialect.name != "sqlite":
+        return
+    inspector = inspect(engine)
+    if "datasets" not in inspector.get_table_names():
+        return
+    pk = inspector.get_pk_constraint("datasets")
+    if "tenant_id" in (pk.get("constrained_columns") or []):
+        return
+
+    backup = _backup_sqlite_file(engine)
+    columns = [column.name for column in DatasetRecord.__table__.columns]
+    column_list = ", ".join(f'"{name}"' for name in columns)
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE datasets RENAME TO datasets__pre_pk"))
+        DatasetRecord.__table__.create(connection)
+        connection.execute(
+            text(f"INSERT INTO datasets ({column_list}) SELECT {column_list} FROM datasets__pre_pk")
+        )
+        connection.execute(text("DROP TABLE datasets__pre_pk"))
+    if backup is not None:
+        import logging
+
+        logging.getLogger(__name__).info("datasets PK migrated; backup at %s", backup)
 
 
 _default: Optional[Database] = None

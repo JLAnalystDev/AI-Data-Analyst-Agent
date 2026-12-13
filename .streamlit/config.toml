@@ -1,0 +1,12 @@
+[theme]
+primaryColor = "#1f4fd1"
+backgroundColor = "#f6f7f9"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#17202b"
+font = "IBM Plex Sans"
+
+[client]
+toolbarMode = "minimal"
+
+[server]
+maxUploadSize = 200
