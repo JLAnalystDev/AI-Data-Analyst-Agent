@@ -10,6 +10,7 @@ Timing thresholds are intentionally NOT asserted - performance is hardware
 dependent and is reported by the full Phase 22 benchmark run instead.
 """
 
+import math
 from pathlib import Path
 
 import pandas as pd
@@ -146,10 +147,10 @@ def test_discover_insights_output_is_identical_to_prerefactor_reference(tmp_path
     actual_benchmark = discover_insights(
         benchmark_df, business_context="Cafe retail operations, quarterly revenue focus", top_k=8
     )
-    assert actual_benchmark == fixtures["benchmark"]
+    _assert_close(actual_benchmark, fixtures["benchmark"])
 
     actual_tricky = discover_insights(_tricky_frame(), business_context="Backoffice operations", top_k=20)
-    assert actual_tricky == fixtures["tricky"]
+    _assert_close(actual_tricky, fixtures["tricky"])
 
 
 def test_populated_quality_issues_are_reused_not_recomputed(tmp_path):
@@ -538,3 +539,19 @@ def test_prompt_injection_scan_matches_full_materialization_reference():
 
     # The values that are inspected must still be the stringified originals.
     assert detect_prompt_injection(df["notes"].dropna().head(200).astype(str).iloc[0])
+
+
+def _assert_close(actual, expected):
+    """Equality that ignores last-digit float noise between machines."""
+    if isinstance(expected, float):
+        assert math.isclose(actual, expected, rel_tol=1e-9)
+    elif isinstance(expected, dict):
+        assert actual.keys() == expected.keys()
+        for key in expected:
+            _assert_close(actual[key], expected[key])
+    elif isinstance(expected, list):
+        assert len(actual) == len(expected)
+        for a, e in zip(actual, expected):
+            _assert_close(a, e)
+    else:
+        assert actual == expected

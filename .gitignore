@@ -58,3 +58,5 @@ logs/*.log
 *.db-wal
 *.db-shm
 .streamlit/
+
+.devin/

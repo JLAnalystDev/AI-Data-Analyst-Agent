@@ -391,8 +391,8 @@ def test_retention_respects_tenant_scope(env):
     env.persistence.save_dataset("expired-acme", "a.csv", b"a,b\n1,1\n", owner="u-a", tenant_id="acme")
     env.persistence.save_dataset("expired-globex", "g.csv", b"x\n1\n", owner="u-b", tenant_id="globex")
     with env.db.session_scope() as session:
-        for key in ("expired-acme", "expired-globex"):
-            row = session.get(DatasetRecord, key)
+        for tenant, key in (("acme", "expired-acme"), ("globex", "expired-globex")):
+            row = session.get(DatasetRecord, (tenant, key))
             row.retention_expires_at = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat()
 
     purged = enforce_retention(database=env.db, store=env.store, retention_days=30, tenant_id="acme")

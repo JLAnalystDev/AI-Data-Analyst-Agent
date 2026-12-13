@@ -18,6 +18,7 @@ from agent.validation import ClaimValidator
 from agent.llm_client import parse_ai_response
 from analyzer.loader import DatasetSafetyConfig, build_ai_context
 from services.analysis_service import SAFETY_CONFIG, analyze_dataframe, create_analysis_project, load_dataset_file
+from services.dataset_cache import cache_scope, cached_analysis, content_digest
 
 Progress = Callable[[float, str], None]
 
@@ -63,11 +64,19 @@ def build_analysis_job(
     owner_id = owner.user_id if owner is not None and hasattr(owner, "user_id") else owner
     tenant_id = owner.tenant_id if owner is not None and hasattr(owner, "tenant_id") else None
 
+    scope = cache_scope(owner) if owner is not None else "local:local"
+    digest = content_digest(content)
+
     def _task(progress: Progress) -> Dict[str, Any]:
         progress(0.10, "Validating dataset...")
-        df = load_dataset_file(JobUpload(filename, content), config=safety_config)
-        progress(0.30, "Profiling dataset structure...")
-        analysis = analyze_dataframe(df, config=safety_config)
+        if safety_config is SAFETY_CONFIG:
+            cached = cached_analysis(scope, digest, filename, content)
+            df = cached["df"]
+            analysis = cached["analysis"]
+        else:
+            df = load_dataset_file(JobUpload(filename, content), config=safety_config)
+            progress(0.30, "Profiling dataset structure...")
+            analysis = analyze_dataframe(df, config=safety_config)
         progress(0.50, "Building AI context...")
         context = build_ai_context(
             df,
@@ -113,9 +122,11 @@ def build_analysis_job(
         combined_insights = deterministic_summary if deterministic_summary else llm_insights_text
         
         progress(0.85, "Saving analysis and dataset...")
-        project = create_analysis_project(filename, df, analysis, combined_insights)
-        project_id = history.create_analysis(project, owner=owner_id, tenant_id=tenant_id)
         payload_id = dataset_id(df)
+        project = create_analysis_project(filename, df, analysis, combined_insights)
+        project["dataset_checksum"] = digest
+        project["dataset_id"] = payload_id
+        project_id = history.create_analysis(project, owner=owner_id, tenant_id=tenant_id)
         persistence.save_dataset(
             dataset_id=payload_id,
             filename=filename,

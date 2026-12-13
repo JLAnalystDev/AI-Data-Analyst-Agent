@@ -237,10 +237,11 @@ class DatasetRepository:
         self.database = database or get_database()
 
     def save(self, dataset_id: str, record: DatasetRecord) -> str:
+        tenant = record.tenant_id or DEFAULT_TENANT_ID
         with self.database.session_scope() as session:
-            row = session.get(DatasetRecord, dataset_id)
+            row = session.get(DatasetRecord, (tenant, dataset_id))
             if row is None:
-                row = DatasetRecord(dataset_id=dataset_id)
+                row = DatasetRecord(tenant_id=tenant, dataset_id=dataset_id)
                 session.add(row)
             for field in (
                 "filename", "rows", "columns", "file_type", "checksum",
@@ -249,6 +250,7 @@ class DatasetRepository:
                 "created_by", "tenant_id",
             ):
                 setattr(row, field, getattr(record, field))
+            row.tenant_id = tenant
         return dataset_id
 
     def get(
@@ -259,7 +261,14 @@ class DatasetRepository:
         created_by: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         with self.database.session_scope() as session:
-            row = session.get(DatasetRecord, dataset_id)
+            if tenant_id is not None:
+                row = session.get(DatasetRecord, (tenant_id, dataset_id))
+            else:
+                row = session.execute(
+                    select(DatasetRecord)
+                    .where(DatasetRecord.dataset_id == dataset_id)
+                    .limit(1)
+                ).scalar_one_or_none()
         if row is None:
             return None
         if tenant_id is not None and row.tenant_id != tenant_id:
@@ -291,13 +300,19 @@ class DatasetRepository:
         created_by: Optional[str] = None,
     ) -> None:
         with self.database.session_scope() as session:
-            if tenant_id is not None or created_by is not None:
-                row = session.get(DatasetRecord, dataset_id)
-                if row is not None:
-                    _assert_in_scope(row, tenant_id=tenant_id, created_by=created_by)
-                else:
-                    return
-            session.execute(delete(DatasetRecord).where(DatasetRecord.dataset_id == dataset_id))
+            rows = session.execute(
+                select(DatasetRecord).where(DatasetRecord.dataset_id == dataset_id)
+            ).scalars().all()
+            in_scope = [
+                row
+                for row in rows
+                if (tenant_id is None or row.tenant_id == tenant_id)
+                and (created_by is None or row.created_by == created_by)
+            ]
+            if (tenant_id is not None or created_by is not None) and rows and not in_scope:
+                _assert_in_scope(rows[0], tenant_id=tenant_id, created_by=created_by)
+            for row in in_scope:
+                session.delete(row)
 
     def list_expired(
         self,

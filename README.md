@@ -21,7 +21,7 @@ A deterministic-first, AI-assisted data analytics platform built with Python and
 ### Clone Repository
 
 ```bash
-git clone https://github.com/jamesloydtapdasan-beep/AI-Data-Analyst-Agent.git
+git clone https://github.com/JLAnalystDev/AI-Data-Analyst-Agent.git
 cd AI-Data-Analyst-Agent
 ```
 

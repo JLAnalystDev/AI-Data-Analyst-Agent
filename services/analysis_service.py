@@ -8,7 +8,7 @@ import pandas as pd
 
 from analyzer.loader import DatasetSafetyConfig, build_ai_context, load_dataset
 from analyzer.profiler import profile_dataset
-from analyzer.quality import run_quality_checks
+from analyzer.quality import describe_issues, run_quality_checks
 from analyzer.statistics import describe_numeric_columns, profit_metrics
 from analyzer.visualization import build_visualizations
 from domain.models import AnalysisProject, AnalysisResult
@@ -44,6 +44,7 @@ def create_analysis_project(filename: str, df: pd.DataFrame, analysis: AnalysisR
         status="complete",
         profile=analysis.profile,
         issues=analysis.issues,
+        issue_details=describe_issues(df, analysis.issues),
         stats=analysis.stats,
         charts=analysis.charts,
         insights=insights,

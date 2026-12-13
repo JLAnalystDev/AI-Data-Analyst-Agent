@@ -4,24 +4,24 @@ import atexit
 import hashlib
 import html
 import math
+import re
+import shutil
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-import matplotlib.pyplot as plt
 import pandas as pd
-import seaborn as sns
 import streamlit as st
 import streamlit.components.v1 as components
-
-sns.set_theme(style="darkgrid")
 
 from agent.llm_client import OpenAIAnalysisClient
 from agent.chat_analyst import ChatAnalyst
 from analyzer.cleaner import DTYPE_OPTIONS, apply_dtype_changes, suggest_dtype
+from analyzer.quality import describe_issues
 from analyzer.statistics import build_stats_table
-from auth import Principal, principal_from_dict, principal_to_dict
+from auth import Principal, has_permission, principal_from_dict, principal_to_dict
 from history import HistoryManager
 from logs.config import configure_logging
 from logs.telemetry import TraceRecorder, default_trace_logger
@@ -32,6 +32,7 @@ from services.reporting_service import build_report_payload
 from services.access_control import AccessControl, SecurityBoundary, auth_enabled
 from services.analysis_jobs import build_analysis_job
 from services.analysis_service import SAFETY_CONFIG, analyze_dataframe
+from services.dataset_cache import cache_scope, release_dataset_artifacts
 from services.job_manager import JobManager
 from services.persistence_service import PersistenceService
 from ui.sanitize import escape_markdown
@@ -39,7 +40,7 @@ from ui.sanitize import escape_markdown
 
 configure_logging()
 TRACE = TraceRecorder(default_trace_logger())
-PERSISTENCE = PersistenceService()
+PERSISTENCE = PersistenceService(retention_days=0)
 enforce_retention(retention_days=PERSISTENCE.retention_days)
 HISTORY = HistoryManager(database=PERSISTENCE.database)
 JOBS = JobManager(database=PERSISTENCE.database, max_workers=2)
@@ -53,50 +54,83 @@ if auth_enabled() and not ACCESS.has_users():
     except RuntimeError as exc:
         raise RuntimeError(f"Multi-user mode could not be initialized: {exc}") from exc
 
-st.set_page_config(page_title="AI Data Analyst Agent", layout="wide")
+st.set_page_config(page_title="AI Data Analyst", layout="wide")
 st.markdown(
     """
     <style>
-    :root { color-scheme: dark; }
-    .stApp { background: #0b1220; color: #f9fafb; }
+    @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
+    :root { color-scheme: light; }
+    html, body, .stApp, [class*="css"] { font-family: 'IBM Plex Sans', -apple-system, 'Segoe UI', sans-serif; font-size: 16px; }
+    .stApp { background: #f6f7f9; color: #17202b; }
     .main .block-container { max-width: 1500px; padding: 2rem 3rem 4rem; }
-    [data-testid="stHeader"] { background: rgba(11, 18, 32, .75); }
-    section[data-testid="stSidebar"] { background: #0d1627; border-right: 1px solid #1f2937; }
-    section[data-testid="stSidebar"] > div { padding: 1.5rem 1rem; }
-    section[data-testid="stSidebar"] .stButton button { background: transparent; border: 1px solid transparent; text-align: left; color: #94a3b8; border-radius: 10px; }
-    section[data-testid="stSidebar"] .stButton button:hover { background: #1f2937; border-color: #334155; color: #f9fafb; }
-    section[data-testid="stSidebar"] div[data-testid="stTextInput"] input { background: #111827; border: 1px solid #263449; border-radius: 10px; color: #f9fafb; }
-    div[data-testid="stFileUploader"] > section { background: linear-gradient(135deg, rgba(99,102,241,.14), rgba(17,24,39,.9)); border: 1px dashed #6366f1; border-radius: 16px; padding: 1.5rem; }
-    div[data-testid="stFileUploader"] section:hover { border-color: #a5b4fc; box-shadow: 0 0 30px rgba(99,102,241,.14); }
-    .sidebar-section-label { color: #64748b; font-size: .7rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; margin: 1.2rem 0 .35rem .4rem; }
-    .sidebar-brand { padding: .25rem .4rem 1.4rem; border-bottom: 1px solid #1f2937; margin-bottom: .8rem; }
-    .sidebar-brand strong { display: block; color: #f9fafb; font-size: 1rem; letter-spacing: .04em; }
-    .sidebar-brand span { color: #818cf8; font-size: .72rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
-    .sidebar-profile { display: flex; align-items: center; gap: .6rem; padding: .8rem .4rem 0; border-top: 1px solid #1f2937; margin-top: 1rem; }
-    .sidebar-profile-avatar { width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(135deg,#6366f1,#22c55e); color: white; font-weight: 700; display: flex; align-items: center; justify-content: center; font-size: .72rem; }
-    .sidebar-profile-name { color: #f9fafb; font-size: .82rem; font-weight: 600; }
-    .sidebar-profile-plan { color: #64748b; font-size: .7rem; }
-    .hero { background: radial-gradient(circle at 85% 0%, rgba(99,102,241,.28), transparent 34%), linear-gradient(135deg,#111827,#0f172a); border: 1px solid #273653; border-radius: 20px; padding: 2rem; margin-bottom: 1.25rem; box-shadow: 0 18px 50px rgba(0,0,0,.24); }
-    .eyebrow { color: #a5b4fc; font-size: .72rem; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
-    .hero h1 { color: #f9fafb; font-size: clamp(1.7rem, 3vw, 2.7rem); margin: .45rem 0 .35rem; }
-    .hero p { color: #94a3b8; margin: 0; }
-    .status-row { display: flex; flex-wrap: wrap; gap: .55rem; margin-top: 1.25rem; }
-    .status { border: 1px solid #334155; border-radius: 999px; color: #cbd5e1; padding: .35rem .7rem; font-size: .75rem; background: rgba(15,23,42,.62); }
-    .status.success { border-color: rgba(34,197,94,.45); color: #86efac; }
-    .metric-card { background: #111827; border: 1px solid #263449; border-radius: 14px; padding: 1rem 1.1rem; min-height: 108px; transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease; }
-    .metric-card:hover { transform: translateY(-3px); border-color: #6366f1; box-shadow: 0 12px 28px rgba(0,0,0,.2); }
-    .metric-label { color: #94a3b8; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
-    .metric-value { color: #f9fafb; font-size: 1.65rem; font-weight: 750; margin-top: .55rem; }
-    .section-kicker { color: #818cf8; font-size: .72rem; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; margin-top: 1.6rem; }
+    [data-testid="stHeader"] { background: rgba(246, 247, 249, .9); }
+    .stApp h1, .stApp h2 { font-size: 34px; font-weight: 700; color: #17202b; }
+    .stApp button { border: 1px solid #8a94a6; }
+    .stApp button[kind="primary"], .stApp button[data-testid="baseButton-primary"] { border-color: #1f4fd1; }
+    hr, [data-testid="stDivider"] hr { border-top: 1px solid #b9c0cb; }
+    section[data-testid="stSidebar"] { background: #ffffff; border-right: 1px solid #b9c0cb; }
+    section[data-testid="stSidebar"] > div { padding: 1.25rem .9rem; }
+    section[data-testid="stSidebar"] .stButton button { background: transparent; border: 1px solid transparent; text-align: left; color: #4b5563; border-radius: 8px; font-weight: 500; font-size: 16px; display: flex; align-items: center; justify-content: flex-start; gap: .25rem; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    section[data-testid="stSidebar"] .stButton button:hover { background: #f3f4f6; color: #17202b; }
+    section[data-testid="stSidebar"] .stButton button[kind="primary"],
+    section[data-testid="stSidebar"] .stButton button[data-testid="baseButton-primary"] { background: #1f4fd1; color: #ffffff; }
+    section[data-testid="stSidebar"] .stButton button[kind="primary"]:hover { background: #1a44b8; }
+    section[data-testid="stSidebar"] div[data-testid="stTextInput"] input { background: #ffffff; color: #17202b; font-size: 16px; }
+    div[data-testid="stFileUploader"] { border: 2px dashed #1f4fd1; border-radius: 12px; background: #ffffff; padding: 1.25rem; }
+    div[data-testid="stFileUploader"]:hover { border-color: #1f4fd1; }
+    .sidebar-brand { padding: .25rem .4rem 1rem; border-bottom: 1px solid #b9c0cb; margin-bottom: .8rem; font-size: 1.05rem; font-weight: 700; color: #17202b; }
+    .sidebar-section-label { color: #4a5565; font-size: 14px; font-weight: 600; margin: 1rem 0 .35rem .4rem; }
+    .sidebar-profile { display: flex; align-items: center; gap: .6rem; padding: .8rem .4rem 0; border-top: 1px solid #b9c0cb; margin-top: 1rem; }
+    .sidebar-profile-avatar { width: 30px; height: 30px; border-radius: 50%; background: #1f4fd1; color: white; font-weight: 600; display: flex; align-items: center; justify-content: center; font-size: .72rem; }
+    .sidebar-profile-name { color: #17202b; font-size: 16px; font-weight: 600; }
+    .sidebar-profile-plan { color: #4a5565; font-size: 14px; }
+    .stCaption, .stCaption p { color: #4a5565 !important; font-size: 14px !important; }
+    .metric-card { background: #ffffff; border: 1px solid #8a94a6; border-radius: 12px; padding: 1rem 1.1rem; min-height: 96px; }
+    .metric-label { color: #4a5565; font-size: 14px; font-weight: 600; }
+    .metric-value { color: #17202b; font-size: 1.55rem; font-weight: 700; margin-top: .45rem; }
+    .section-kicker { color: #17202b; font-size: 1rem; font-weight: 600; margin: 1.4rem 0 .5rem; }
     .profile-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: .7rem; }
-    .profile-item { background: #111827; border: 1px solid #263449; border-radius: 12px; padding: .85rem; }
-    .profile-item span { color: #64748b; display: block; font-size: .72rem; }
-    .profile-item strong { color: #f9fafb; display: block; font-size: 1.1rem; margin-top: .25rem; }
-    div[data-testid="stTabs"] button { color: #94a3b8; font-weight: 650; }
-    div[data-testid="stTabs"] button[aria-selected="true"] { color: #a5b4fc; }
-    div[data-testid="stDataFrame"] { border: 1px solid #263449; border-radius: 12px; overflow: hidden; }
-    .insight-card { background: #111827; border: 1px solid #263449; border-left: 3px solid #6366f1; border-radius: 10px; padding: 1rem 1.1rem; margin: .6rem 0; color: #cbd5e1; }
-    @media (max-width: 800px) { .main .block-container { padding: 1.2rem 1rem 3rem; } .hero { padding: 1.3rem; } }
+    .profile-item { background: #ffffff; border: 1px solid #8a94a6; border-radius: 10px; padding: .85rem; }
+    .profile-item span { color: #4a5565; display: block; font-size: 14px; }
+    .profile-item strong { color: #17202b; display: block; font-size: 1.1rem; margin-top: .25rem; }
+    .feature-card { background: #ffffff; border: 1px solid #8a94a6; border-radius: 12px; padding: 1rem; height: 100%; }
+    .feature-card strong { display: block; color: #17202b; font-size: 18px; font-weight: 600; margin-bottom: .35rem; }
+    .feature-card p { color: #4a5565; font-size: 14px; margin: 0; }
+    .insight-card { background: #ffffff; border: 1px solid #8a94a6; border-left: 3px solid #1f4fd1; border-radius: 10px; padding: 1rem 1.1rem; margin: .6rem 0; color: #374151; }
+    .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+    .stat-card { background: #ffffff; border: 1px solid #8a94a6; border-radius: 10px; padding: 20px; height: 100%; box-sizing: border-box; }
+    .stat-label { color: #4a5565; font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .stat-value { color: #17202b; font-size: 32px; font-weight: 600; line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; margin-top: 8px; }
+    div[data-testid="stTabs"] button { font-weight: 500; }
+    div[data-testid="stDataFrame"] { border: 1px solid #8a94a6; border-radius: 10px; overflow: hidden; }
+    section[data-testid="stSidebar"] div[data-testid="stPopoverButton"] div[aria-hidden="true"] { display: none !important; }
+    .st-key-login_wrap { display: flex; flex-direction: column; justify-content: center; min-height: 82vh; }
+    .st-key-login_card { width: 100%; max-width: 420px; margin: 0 auto; background: #ffffff; border: 1px solid #8a94a6; border-radius: 12px; padding: 32px; box-sizing: border-box; }
+    .login-brand { display: flex; align-items: center; gap: .5rem; color: #17202b; font-size: 16px; font-weight: 700; margin-bottom: 1.25rem; }
+    .login-brand svg { flex: none; }
+    .login-title { font-size: 28px; font-weight: 700; color: #17202b; margin: 0 0 .35rem; line-height: 1.2; }
+    .login-sub { color: #4a5565; font-size: 16px; margin: 0 0 1.25rem; }
+    .st-key-login_card [data-testid="stTextInput"] { margin-bottom: .75rem; }
+    .st-key-login_card [data-testid="stTextInputRootElement"] { height: 48px; }
+    .st-key-login_card [data-testid="stTextInput"] input { height: 48px; font-size: 16px; border: none; background: transparent; }
+    .st-key-login_card [data-testid="stFormSubmitButton"] button { width: 100%; height: 48px; background: #1f4fd1; color: #ffffff; font-size: 16px; font-weight: 600; border: none; border-radius: 8px; }
+    .st-key-login_card [data-testid="stFormSubmitButton"] button:hover { background: #1a44b8; }
+    [data-testid="stTextInputRootElement"] {
+        border: 1.5px solid #6b7688 !important;
+        border-radius: 8px !important;
+        background: #ffffff !important;
+    }
+    [data-testid="stTextInputRootElement"]:focus-within {
+        border-color: #1f4fd1 !important;
+        box-shadow: 0 0 0 2px rgba(31, 79, 209, 0.25) !important;
+    }
+    [data-testid="stTextInput"] button {
+        border: none !important;
+    }
+    @media (max-width: 480px) {
+        .main .block-container { padding-left: 16px; padding-right: 16px; }
+        .st-key-login_card { padding: 20px; }
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -116,18 +150,26 @@ def _fmt(value: Any) -> str:
     return str(value)
 
 
-def _metric_card(label: str, value: Any, icon: str) -> None:
+def _metric_card(label: str, value: Any) -> None:
     st.markdown(
-        f'<div class="metric-card"><div class="metric-label">{icon} &nbsp;{html.escape(label)}</div>'
+        f'<div class="metric-card"><div class="metric-label">{html.escape(label)}</div>'
         f'<div class="metric-value">{html.escape(_fmt(value))}</div></div>',
         unsafe_allow_html=True,
     )
 
 
+def _stat_cards(items: list) -> None:
+    """Render a responsive grid of stat cards from (label, value) pairs."""
+    cards = "".join(
+        f'<div class="stat-card"><div class="stat-label">{html.escape(str(label))}</div>'
+        f'<div class="stat-value">{html.escape(_fmt(value))}</div></div>'
+        for label, value in items
+    )
+    st.markdown(f'<div class="stat-grid">{cards}</div>', unsafe_allow_html=True)
+
+
 def _profile_cards(profile: Dict[str, Any]) -> None:
     values = [
-        ("Rows", profile.get("rows", 0), "Total records"),
-        ("Columns", profile.get("columns", 0), "Fields detected"),
         ("Numeric", len(profile.get("numeric_columns", [])), "Measures"),
         ("Categorical", len(profile.get("categorical_columns", [])), "Dimensions"),
         ("Date columns", len(profile.get("datetime_columns", [])), "Time fields"),
@@ -137,6 +179,26 @@ def _profile_cards(profile: Dict[str, Any]) -> None:
         f'<div class="profile-item"><span>{html.escape(label)}</span><strong>{html.escape(_fmt(value))}</strong>'
         f'<span>{html.escape(note)}</span></div>' for label, value, note in values
     ) + "</div>", unsafe_allow_html=True)
+
+
+def _profile_cards_interactive(profile: Dict[str, Any]) -> None:
+    """Dataset profile items with 'View details' buttons where a count > 0."""
+    items = [
+        ("Numeric", len(profile.get("numeric_columns", [])), "numeric"),
+        ("Categorical", len(profile.get("categorical_columns", [])), "categorical"),
+        ("Date columns", len(profile.get("datetime_columns", [])), "datetime"),
+        ("Duplicates", int(profile.get("duplicate_rows", 0) or 0), "duplicates"),
+    ]
+    columns = st.columns(4)
+    for column, (label, count, detail_kind) in zip(columns, items):
+        with column:
+            _metric_card(label, count)
+            if count > 0 and st.button("View details", key=f"profile_{detail_kind}", use_container_width=True):
+                if detail_kind == "duplicates":
+                    _dialog_duplicates()
+                else:
+                    st.session_state["column_filter"] = detail_kind
+                    _dialog_columns()
 
 
 def _insight_sections(insights: str, evidence_ledger: list | None = None) -> None:
@@ -149,14 +211,13 @@ def _insight_sections(insights: str, evidence_ledger: list | None = None) -> Non
         if evidence_ledger:
             _render_evidence_for_insight(0, evidence_ledger)
         return
-    icons = ["🧠", "📌", "💡", "⚠️", "🎯"]
     for index, section in enumerate(sections):
         lines = section.splitlines()
         heading = lines[0].lstrip("# ") if lines else "Insight"
         body_lines = [line for line in lines[1:] if line.strip()]
         body = "<br>".join(html.escape(line) for line in body_lines) if body_lines else ""
         st.markdown(
-            f'<div class="insight-card"><strong>{icons[index % len(icons)]} {html.escape(heading)}</strong>'
+            f'<div class="insight-card"><strong>{html.escape(heading)}</strong>'
             f'{f"<div style=\"margin-top:.45rem\">{body}</div>" if body else ""}</div>', unsafe_allow_html=True
         )
         if evidence_ledger:
@@ -188,8 +249,8 @@ def _render_evidence_for_insight(insight_index: int, evidence_ledger: list) -> N
             st.caption(f"Run ID: {record.get('run_id', 'N/A')} | Dataset ID: {record.get('dataset_id', 'N/A')}")
 
 
-@st.cache_data(show_spinner=False)
-def _analyze(df: pd.DataFrame) -> Dict[str, Any]:
+@st.cache_data(show_spinner=False, max_entries=32)
+def _analyze(df: pd.DataFrame, scope: str = "local:local") -> Dict[str, Any]:
     analysis = analyze_dataframe(df, config=SAFETY_CONFIG)
     return {"profile": analysis.profile, "issues": analysis.issues, "stats": analysis.stats, "charts": analysis.charts}
 
@@ -215,6 +276,15 @@ def _set_principal(principal: Principal) -> None:
     st.session_state["principal"] = principal_to_dict(principal)
 
 
+_LOGIN_ICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none">'
+    '<rect x="3" y="12" width="4" height="9" rx="1" fill="#1f4fd1"/>'
+    '<rect x="10" y="7" width="4" height="14" rx="1" fill="#1f4fd1"/>'
+    '<rect x="17" y="3" width="4" height="18" rx="1" fill="#1f4fd1"/>'
+    "</svg>"
+)
+
+
 def _render_login() -> bool:
     """Render the login gate; returns True when a principal is active."""
     if not auth_enabled():
@@ -222,39 +292,60 @@ def _render_login() -> bool:
     if _session_principal() is not None:
         return True
 
-    st.markdown(
-        '<div class="hero"><div class="eyebrow">Enterprise Access</div>'
-        '<h1>Sign in to your workspace.</h1>'
-        '<p>Datasets, analyses, and reports are isolated per user and organization.</p></div>',
-        unsafe_allow_html=True,
-    )
-    with st.form("login_form"):
-        username = st.text_input("Username")
-        password = st.text_input("Password", type="password")
-        submitted = st.form_submit_button("Sign in", use_container_width=True)
-    if submitted:
-        principal = ACCESS.authenticate(username or "", password or "")
-        if principal is None:
-            st.error("Invalid username or password.")
-        else:
-            _set_principal(principal)
-            st.rerun()
+    with st.container(key="login_wrap"):
+        with st.container(key="login_card"):
+            st.markdown(
+                f'<div class="login-brand">{_LOGIN_ICON_SVG}<span>AI Data Analyst</span></div>',
+                unsafe_allow_html=True,
+            )
+            st.markdown('<div class="login-title">Sign in</div>', unsafe_allow_html=True)
+            st.markdown('<p class="login-sub">Sign in to open your workspace.</p>', unsafe_allow_html=True)
+            with st.form("login_form"):
+                username = st.text_input("Username")
+                password = st.text_input("Password", type="password")
+                submitted = st.form_submit_button("Sign in")
+            if submitted:
+                if not (username or "").strip() or not (password or ""):
+                    st.error("Enter your username and password.")
+                else:
+                    principal = ACCESS.authenticate(username or "", password or "")
+                    if principal is None:
+                        st.error("Incorrect username or password.")
+                    else:
+                        _set_principal(principal)
+                        st.rerun()
     return False
 
 
-def _render_admin_panel(boundary: SecurityBoundary) -> None:
-    """Admin-only workspace: users in this tenant, with provisioning actions."""
-    with st.sidebar.expander("🔐 User management"):
-        users = ACCESS.list_users(boundary.principal)
-        for user in users:
-            st.markdown(f"**{escape_markdown(user['username'])}** · {escape_markdown(user['role'])} · {'✓' if user['enabled'] else '✗ disabled'}")
-        st.divider()
+def _render_team_page(boundary: SecurityBoundary) -> None:
+    """Team management: users table on the left, provisioning form on the right."""
+    st.header("Team")
+    users = ACCESS.list_users(boundary.principal)
+    tenant_names = {tenant["tenant_id"]: tenant["name"] for tenant in ACCESS.tenants.list()}
+    table = [
+        {
+            "User": user["username"],
+            "Role": user["role"],
+            "Organization": tenant_names.get(user["tenant_id"]) or user["tenant_id"],
+            "Status": "Active" if user["enabled"] else "Disabled",
+        }
+        for user in users
+    ]
+    left, right = st.columns([3, 2])
+    with left:
+        st.subheader("Users")
+        if table:
+            st.dataframe(table, hide_index=True, use_container_width=True)
+        else:
+            st.info("No users found.")
+    with right:
+        st.subheader("Add a user")
         with st.form("provision_user", clear_on_submit=True):
             new_username = st.text_input("Username", key="pu_user")
             new_password = st.text_input("Password", type="password", key="pu_pass")
             new_role = st.selectbox("Role", ["analyst", "viewer"], key="pu_role")
-            new_tenant = st.text_input("Tenant (blank = your organization)", key="pu_tenant")
-            if st.form_submit_button("Create user"):
+            new_tenant = st.text_input("Organization (blank = my own)", key="pu_tenant")
+            if st.form_submit_button("Create user", use_container_width=True):
                 try:
                     ACCESS.create_user(
                         boundary.principal,
@@ -269,7 +360,23 @@ def _render_admin_panel(boundary: SecurityBoundary) -> None:
                     st.error(str(exc))
 
 
+def _preload_chart_libs() -> None:
+    """Warm matplotlib/seaborn in the background so the first chart is fast."""
+    try:
+        import matplotlib.pyplot  # noqa: F401
+        import seaborn  # noqa: F401
+    except Exception:
+        pass
+
+
+threading.Thread(target=_preload_chart_libs, daemon=True, name="chart-libs-preload").start()
+
+
 def _render_chart(df: pd.DataFrame, chart: Dict[str, Any]):
+    import matplotlib.pyplot as plt
+    import seaborn as sns
+
+    sns.set_theme(style="darkgrid")
     fig, ax = plt.subplots(figsize=(9, 5))
 
     if chart["type"] == "histogram":
@@ -308,24 +415,439 @@ def _render_chart(df: pd.DataFrame, chart: Dict[str, Any]):
     return fig
 
 
-def _render_saved_project(project: Dict[str, Any]) -> None:
-    st.markdown(
-        f'<div class="hero"><div class="eyebrow">Saved analysis</div><h1>{html.escape(project.get("name", "Saved analysis"))}</h1>'
-        f'<p>{html.escape(project.get("filename", "dataset"))} · Saved {html.escape(project.get("created_at", "")[:19].replace("T", " "))}</p>'
-        '<div class="status-row"><span class="status success">● Ready to review</span><span class="status">Local session</span></div></div>',
-        unsafe_allow_html=True,
+def _issue_detail_fallback(issue: Dict[str, Any], profile: Dict[str, Any]) -> Dict[str, Any]:
+    """Best-effort detail for projects saved before issue_details existed."""
+    issue_type = issue.get("type") or "unknown"
+    detail: Dict[str, Any] = {
+        "type": issue_type,
+        "affected_columns": [],
+        "affected_rows": None,
+        "suggested_fix": "",
+        "missing_breakdown": [],
+        "sample": [],
+    }
+    extra = issue.get("details") or {}
+    if issue_type == "missing_values":
+        missing = profile.get("missing_values") or {}
+        total_rows = profile.get("rows") or 0
+        breakdown = [
+            {
+                "column": col,
+                "missing_count": count,
+                "missing_pct": round(count / total_rows * 100, 1) if total_rows else None,
+                "explanation": None,
+            }
+            for col, count in missing.items()
+            if count
+        ]
+        breakdown.sort(key=lambda item: -(item["missing_count"] or 0))
+        detail["missing_breakdown"] = breakdown
+        detail["affected_columns"] = [item["column"] for item in breakdown]
+        detail["affected_rows"] = sum(item["missing_count"] or 0 for item in breakdown) or None
+    elif issue_type == "duplicate_columns":
+        detail["affected_columns"] = [str(col) for col in (extra.get("duplicate_columns") or [])]
+    return detail
+
+
+def _render_issue_details(project: Dict[str, Any], only_index: int | None = None) -> None:
+    """Render per-issue detail inside a dialog or popover."""
+    issues = project.get("issues") or []
+    if not issues:
+        st.info("No issues found")
+        return
+    details = project.get("issue_details") or []
+    profile = project.get("profile") or {}
+    indices = [only_index] if only_index is not None else list(range(len(issues)))
+    for position, index in enumerate(indices):
+        if index is None or index >= len(issues):
+            continue
+        issue = issues[index]
+        st.markdown(f"**{html.escape(str(issue.get('type', 'issue')).replace('_', ' ').title())}**")
+        st.write(issue.get("message", ""))
+        detail = details[index] if index < len(details) else _issue_detail_fallback(issue, profile)
+        columns = detail.get("affected_columns") or []
+        if columns:
+            st.write("**Affected columns:** " + ", ".join(str(col) for col in columns))
+        rows = detail.get("affected_rows")
+        st.write(f"**Affected rows:** {rows:,}" if isinstance(rows, int) else "**Affected rows:** n/a")
+        if detail.get("suggested_fix"):
+            st.write(f"**Suggested fix:** {detail['suggested_fix']}")
+        breakdown = detail.get("missing_breakdown") or []
+        if breakdown:
+            st.markdown("**Missing values by column** (highest first)")
+            breakdown_df = pd.DataFrame(
+                [
+                    {
+                        "Column": item["column"],
+                        "Missing": item.get("missing_count"),
+                        "Pct": f"{item.get('missing_pct')}%" if item.get("missing_pct") is not None else "n/a",
+                    }
+                    for item in breakdown
+                ]
+            )
+            st.dataframe(breakdown_df, hide_index=True, use_container_width=True)
+            explained = [item for item in breakdown if item.get("explanation")]
+            for item in explained:
+                st.caption(f"{item['column']}: {item['explanation']}")
+        sample = detail.get("sample") or []
+        if sample:
+            st.markdown(f"**Preview of affected rows** (up to {min(len(sample), 100)} of {rows:,})" if isinstance(rows, int) else f"**Preview of affected rows** ({len(sample)})")
+            st.dataframe(pd.DataFrame(sample).head(100), hide_index=True, use_container_width=True)
+        if position < len(indices) - 1:
+            st.divider()
+
+
+# --- Interactive detail dialogs (live workspace) -----------------------------
+# All dialogs read the in-session dataframe/analysis from st.session_state and
+# render read-only previews capped at 100 rows. Counts always come from the
+# same profile/issues objects shown on the cards.
+
+
+def _session_df() -> pd.DataFrame | None:
+    df = st.session_state.get("df")
+    return df if isinstance(df, pd.DataFrame) else None
+
+
+def _session_profile() -> Dict[str, Any]:
+    analysis = st.session_state.get("analysis") or {}
+    return analysis.get("profile") or {}
+
+
+def _columns_detail_frame(df: pd.DataFrame, profile: Dict[str, Any], columns: Any = None) -> pd.DataFrame:
+    """Column inventory: type, missing count, and up to 3 sample values."""
+    missing = profile.get("missing_values") or {}
+    target = list(columns) if columns is not None else list(df.columns)
+    rows = []
+    for col in target:
+        if col not in df.columns:
+            continue
+        samples = df[col].dropna().head(3)
+        rows.append(
+            {
+                "Column": col,
+                "Type": str(df[col].dtype),
+                "Missing": int(missing.get(col, 0) or 0),
+                "Samples": " | ".join(str(value) for value in samples.tolist()),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+@st.dialog("Preview data")
+def _dialog_data_preview() -> None:
+    df = _session_df()
+    if df is None:
+        st.info("No dataset loaded.")
+        return
+    shown = min(len(df), 100)
+    st.caption(f"Showing first {shown:,} of {len(df):,} rows")
+    st.dataframe(df.head(100), hide_index=True, use_container_width=True)
+
+
+@st.dialog("Columns")
+def _dialog_columns() -> None:
+    df = _session_df()
+    if df is None:
+        st.info("No dataset loaded.")
+        return
+    profile = _session_profile()
+    column_filter = st.session_state.get("column_filter")
+    columns = None
+    if column_filter == "numeric":
+        columns = profile.get("numeric_columns")
+    elif column_filter == "categorical":
+        columns = profile.get("categorical_columns")
+    elif column_filter == "datetime":
+        columns = profile.get("datetime_columns")
+    frame = _columns_detail_frame(df, profile, columns)
+    if frame.empty:
+        st.info("No columns to show.")
+        return
+    st.dataframe(frame, hide_index=True, use_container_width=True)
+
+
+@st.dialog("Missing values")
+def _dialog_missing_values() -> None:
+    df = _session_df()
+    profile = _session_profile()
+    missing = {col: int(count) for col, count in (profile.get("missing_values") or {}).items() if count}
+    if not missing:
+        st.info("No missing values found.")
+        return
+    total_rows = profile.get("rows") or (len(df) if df is not None else 0)
+    frame = pd.DataFrame(
+        [
+            {
+                "Column": col,
+                "Missing": count,
+                "Pct": f"{round(count / total_rows * 100, 1)}%" if total_rows else "n/a",
+            }
+            for col, count in sorted(missing.items(), key=lambda item: -item[1])
+        ]
     )
+    st.dataframe(frame, hide_index=True, use_container_width=True)
+
+
+@st.dialog("Duplicates")
+def _dialog_duplicates() -> None:
+    df = _session_df()
+    profile = _session_profile()
+    if df is None:
+        st.info("No dataset loaded.")
+        return
+    duplicate_count = int(profile.get("duplicate_rows", 0) or 0)
+    st.write(f"**{duplicate_count:,}** duplicate rows detected (matches the card count).")
+    involved = df.loc[df.duplicated(keep=False)]
+    shown = min(len(involved), 100)
+    st.caption(f"Preview of up to 100 affected rows — showing {shown:,} of {len(involved):,} rows involved in duplicates")
+    st.dataframe(involved.head(100), hide_index=True, use_container_width=True)
+
+
+_ISSUE_ROW_TYPES = {"missing_values", "duplicate_rows", "duplicate_ids"}
+
+
+def _issue_has_row_details(issue: Dict[str, Any], df: pd.DataFrame | None) -> bool:
+    """Whether an issue can show affected rows (row-level issues only)."""
+    if issue.get("type") not in _ISSUE_ROW_TYPES or df is None:
+        return False
+    if issue.get("type") == "duplicate_ids":
+        match = re.search(r"'([^']+)'", issue.get("message") or "")
+        return bool(match and match.group(1) in df.columns)
+    return True
+
+
+@st.dialog("Issue details")
+def _dialog_issue_details() -> None:
+    df = _session_df()
+    analysis = st.session_state.get("analysis") or {}
+    issues = analysis.get("issues") or []
+    index = st.session_state.get("issue_index")
+    if df is None or index is None or index >= len(issues):
+        st.info("No issue selected.")
+        return
+    issue = issues[index]
+    detail = describe_issues(df, [issue])[0]
+    st.markdown(f"**{html.escape(str(issue.get('type', 'issue')).replace('_', ' ').title())}**")
+    st.write(issue.get("message", ""))
+    columns = detail.get("affected_columns") or []
+    if columns:
+        st.write("**Affected columns:** " + ", ".join(str(col) for col in columns))
+    rows = detail.get("affected_rows")
+    st.write(f"**Affected rows:** {rows:,}" if isinstance(rows, int) else "**Affected rows:** n/a")
+    if detail.get("suggested_fix"):
+        st.write(f"**Suggested fix:** {detail['suggested_fix']}")
+    breakdown = detail.get("missing_breakdown") or []
+    if breakdown:
+        st.markdown("**Missing values by column** (highest first)")
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Column": item["column"],
+                        "Missing": item.get("missing_count"),
+                        "Pct": f"{item.get('missing_pct')}%" if item.get("missing_pct") is not None else "n/a",
+                    }
+                    for item in breakdown
+                ]
+            ),
+            hide_index=True,
+            use_container_width=True,
+        )
+    sample = detail.get("sample") or []
+    if sample:
+        st.markdown(f"**Preview of affected rows** (up to {len(sample)} rows)")
+        st.dataframe(pd.DataFrame(sample), hide_index=True, use_container_width=True)
+    elif rows == 0:
+        st.info("No affected rows to preview.")
+
+
+@st.dialog("Issue details")
+def _dialog_saved_issues() -> None:
+    _render_issue_details(st.session_state.get("view_project") or {})
+
+
+@st.dialog("Issue details")
+def _dialog_saved_issue() -> None:
+    project = st.session_state.get("view_project") or {}
+    _render_issue_details(project, only_index=st.session_state.get("saved_issue_index"))
+
+
+def _dataset_still_referenced(boundary: SecurityBoundary, digest: str, exclude_id: str) -> bool:
+    """True when another saved analysis in ANY organization uses the same file.
+
+    Scans every tenant's projects but only reads the ``dataset_checksum``
+    field — no other organization's analysis data is exposed or displayed.
+    """
+    try:
+        summaries = boundary.history.get_analyses()
+    except Exception:
+        return True
+    for summary in summaries:
+        if summary.get("id") == exclude_id:
+            continue
+        try:
+            full = boundary.history.get_analysis(summary["id"])
+        except Exception:
+            continue
+        if full and full.get("dataset_checksum") == digest:
+            return True
+    return False
+
+
+def _original_file_available(project: Dict[str, Any]) -> Optional[bool]:
+    """Whether the uploaded file backing a saved analysis is still stored.
+
+    Returns ``None`` when the project predates dataset tracking (unknown),
+    ``False`` when the stored object is gone, ``True`` when it exists. Checks
+    the physical object in the caller's own tenant folder (plus the legacy
+    flat layout) — other organizations' files are never touched.
+    """
+    dataset_id = project.get("dataset_id")
+    if not dataset_id:
+        return None
+    store = PERSISTENCE.store
+    tenant = _active_principal().tenant_id
+    if store.exists(dataset_id, tenant_id=tenant):
+        return True
+    root = getattr(store, "root", None)
+    if root is not None:
+        flat_dir = Path(root) / dataset_id
+        if flat_dir.exists() and any(flat_dir.glob("dataset.*")):
+            return True
+    return False
+
+
+def _dataset_in_use_same_tenant(boundary: SecurityBoundary, dataset_id: str, exclude_id: str) -> bool:
+    """True when another saved analysis in the caller's organization uses this dataset."""
+    tenant = boundary.tenant_id
+    try:
+        summaries = boundary.history.get_analyses(tenant_id=tenant)
+    except Exception:
+        return True
+    for summary in summaries:
+        if summary.get("id") == exclude_id:
+            continue
+        try:
+            full = boundary.history.get_analysis(summary["id"], tenant_id=tenant)
+        except Exception:
+            continue
+        if full and full.get("dataset_id") == dataset_id:
+            return True
+    return False
+
+
+def _remove_stored_upload(boundary: SecurityBoundary, dataset_id: str) -> None:
+    """Delete the datasets row and the stored upload for one organization."""
+    tenant = boundary.tenant_id
+    try:
+        record = PERSISTENCE.datasets.get(dataset_id, tenant_id=tenant)
+    except Exception:
+        record = None
+    if record is None:
+        return
+    try:
+        PERSISTENCE.datasets.delete(dataset_id, tenant_id=tenant)
+    except Exception:
+        pass
+    removed = False
+    storage_key = record.get("storage_key") or ""
+    root = getattr(PERSISTENCE.store, "root", None)
+    if storage_key and root is not None:
+        try:
+            obj_file = Path(storage_key)
+            if not obj_file.is_absolute():
+                obj_file = Path.cwd() / obj_file
+            obj_dir = obj_file.parent
+            root_resolved = Path(root).resolve()
+            if obj_dir.resolve().is_relative_to(root_resolved) and obj_dir.exists():
+                shutil.rmtree(obj_dir, ignore_errors=True)
+                removed = True
+        except OSError:
+            pass
+    if not removed:
+        try:
+            PERSISTENCE.store.delete(dataset_id, tenant_id=tenant)
+        except Exception:
+            pass
+
+
+def _delete_project(boundary: SecurityBoundary, project: Dict[str, Any], project_id: Optional[str] = None) -> None:
+    """Delete an analysis, its Parquet copy, caches, and stored upload."""
+    project_id = project_id or project.get("id")
+    digest = project.get("dataset_checksum")
+    referenced = _dataset_still_referenced(boundary, digest, project_id) if digest else False
+    dataset_id = project.get("dataset_id")
+    upload_in_use = _dataset_in_use_same_tenant(boundary, dataset_id, project_id) if dataset_id else True
+    boundary.delete_project(project_id)
+    release_dataset_artifacts(project, referenced=referenced)
+    if dataset_id and not upload_in_use:
+        _remove_stored_upload(boundary, dataset_id)
+
+
+@st.dialog("Delete analysis")
+def _dialog_delete_project() -> None:
+    pending = st.session_state.get("pending_delete_project") or {}
+    project_id = pending.get("id")
+    name = pending.get("name") or "this file"
+    st.write(f"Delete {name}? This can't be undone.")
+    cancel_col, delete_col = st.columns(2)
+    with cancel_col:
+        if st.button("Cancel", use_container_width=True):
+            st.session_state.pop("pending_delete_project", None)
+            st.rerun()
+    with delete_col:
+        if st.button("Delete", type="primary", use_container_width=True):
+            principal = _active_principal()
+            boundary = SecurityBoundary(
+                principal,
+                database=PERSISTENCE.database,
+                persistence=PERSISTENCE,
+                history=HISTORY,
+                jobs=JOBS,
+            )
+            project = boundary.get_project(project_id) or {"id": project_id}
+            _delete_project(boundary, project, project_id)
+            st.session_state.pop("pending_delete_project", None)
+            st.session_state.pop("view_project", None)
+            st.session_state.pop("confirm_delete_project", None)
+            if st.session_state.get("active_project_id") == project_id:
+                st.session_state.pop("active_project_id", None)
+            st.toast("File deleted")
+            st.rerun()
+
+
+def _render_saved_project(project: Dict[str, Any]) -> None:
+    st.session_state["view_project"] = project
+    st.header(project.get("name", "Saved analysis"))
     profile = project.get("profile", {})
-    saved_metrics = st.columns(4)
-    for column, label, value, icon in zip(saved_metrics, ["Rows", "Columns", "Missing values", "Issues"], [profile.get("rows", 0), profile.get("columns", 0), sum(profile.get("missing_values", {}).values()), len(project.get("issues", []))], ["↕", "▦", "∅", "!"]):
-        with column:
-            _metric_card(label, value, icon)
+    st.caption(
+        f"{profile.get('rows', 0):,} rows · {project.get('filename', 'dataset')} · "
+        f"Saved {project.get('created_at', '')[:19].replace('T', ' ')}"
+    )
+    if _original_file_available(project) is False:
+        st.info("The original file for this analysis is no longer stored. Please re-upload this file to run new analyses on it.")
+    _stat_cards([
+        ("Rows", profile.get("rows", 0)),
+        ("Columns", profile.get("columns", 0)),
+        ("Missing values", sum(profile.get("missing_values", {}).values())),
+        ("Issues", len(project.get("issues", []))),
+    ])
+    _, details_col = st.columns([3, 1])
+    with details_col:
+        if st.button("View details", key="saved_issues_details"):
+            _dialog_saved_issues()
     st.markdown('<div class="section-kicker">Dataset profile</div>', unsafe_allow_html=True)
     _profile_cards(profile)
     st.markdown('<div class="section-kicker">Data quality</div>', unsafe_allow_html=True)
     if project.get("issues"):
-        for issue in project["issues"]:
-            st.warning(f"{issue.get('type', 'issue')}: {issue.get('message', '')}")
+        for issue_index, issue in enumerate(project["issues"]):
+            issue_col, button_col = st.columns([5, 1])
+            with issue_col:
+                st.warning(f"{issue.get('type', 'issue')}: {issue.get('message', '')}")
+            with button_col:
+                if st.button("View details", key=f"saved_issue_{issue_index}"):
+                    st.session_state["saved_issue_index"] = issue_index
+                    _dialog_saved_issue()
     else:
         st.success("No quality issues detected.")
     st.markdown('<div class="section-kicker">Statistical analysis</div>', unsafe_allow_html=True)
@@ -339,48 +861,33 @@ def _render_saved_project(project: Dict[str, Any]) -> None:
 
 
 def _sidebar_item(item: Dict[str, Any], boundary: SecurityBoundary) -> None:
-    """Render one history row with an open button and action popover."""
-    row_col, menu_col = st.sidebar.columns([5, 1])
-    with row_col:
-        label = f"{'📌 ' if item.get('pinned') else '📊 '}{item['name']}\n{item['rows']:,} rows"
-        if st.button(label, key=f"open_{item['id']}", use_container_width=True):
+    """Render one history row: clickable name, row count, and a delete menu."""
+    can_delete = has_permission(boundary.principal.role, "project.delete")
+    name_col, menu_col = st.sidebar.columns([5, 1])
+    with name_col:
+        if st.button(item["name"], key=f"open_{item['id']}", use_container_width=True):
             st.session_state["active_project_id"] = item["id"]
+            st.session_state["page"] = "home"
             st.rerun()
-    with menu_col:
-        with st.popover("⋮", use_container_width=True):
-            rename_key = f"rename_input_{item['id']}"
-            new_name = st.text_input("Rename", value=item["name"], key=rename_key, label_visibility="collapsed", placeholder="New name")
-            if st.button("Save name", key=f"save_name_{item['id']}", use_container_width=True):
-                boundary.rename_project(item["id"], new_name.strip() or item["name"])
-                st.rerun()
-            st.divider()
-            pin_label = "Unpin" if item.get('pinned') else "📌 Pin chat"
-            if st.button(pin_label, key=f"pin_{item['id']}", use_container_width=True):
-                boundary.set_pinned(item["id"], not item.get('pinned'))
-                st.rerun()
-            if st.button("🗄️ Archive", key=f"archive_{item['id']}", use_container_width=True):
-                boundary.set_archived(item["id"], True)
-                if st.session_state.get("active_project_id") == item["id"]:
-                    st.session_state.pop("active_project_id", None)
-                st.rerun()
-            if st.button("🗑️ Delete", key=f"delete_{item['id']}", use_container_width=True, type="primary"):
-                st.session_state[f"confirm_delete_{item['id']}"] = True
-            if st.session_state.get(f"confirm_delete_{item['id']}"):
-                st.warning("Delete this analysis? This can't be undone.")
-                if st.button("Confirm delete", key=f"confirm_delete_btn_{item['id']}", use_container_width=True):
-                    boundary.delete_project(item["id"])
-                    st.session_state.pop(f"confirm_delete_{item['id']}")
+        st.caption(f"{item['rows']:,} rows")
+    if can_delete:
+        with menu_col:
+            with st.popover("", icon=":material/more_vert:"):
+                if st.button("Delete", key=f"row_delete_{item['id']}", use_container_width=True):
+                    st.session_state["pending_delete_project"] = {"id": item["id"], "name": item["name"]}
                     st.rerun()
 
 
 def _render_sidebar(boundary: SecurityBoundary) -> None:
-    st.sidebar.markdown('<div class="sidebar-brand"><strong>AI DATA ANALYST</strong><span>Enterprise Edition</span></div>', unsafe_allow_html=True)
-    if st.sidebar.button("+ New Analysis", use_container_width=True):
+    st.sidebar.markdown('<div class="sidebar-brand">AI Data Analyst</div>', unsafe_allow_html=True)
+    if st.sidebar.button("+ New analysis", type="primary", use_container_width=True):
         st.session_state.pop("active_project_id", None)
         st.session_state.pop("analysis_key", None)
+        st.session_state["uploader_nonce"] = st.session_state.get("uploader_nonce", 0) + 1
+        st.session_state["page"] = "home"
         st.rerun()
 
-    search = st.sidebar.text_input("Search", placeholder="🔍 Search analyses", label_visibility="collapsed")
+    search = st.sidebar.text_input("Search analyses", placeholder="Search analyses", label_visibility="collapsed")
     analyses = boundary.list_projects()
     if search.strip():
         needle = search.strip().lower()
@@ -391,52 +898,71 @@ def _render_sidebar(boundary: SecurityBoundary) -> None:
         st.sidebar.markdown('<div class="sidebar-section-label">Pinned</div>', unsafe_allow_html=True)
         for item in pinned_items[:20]:
             _sidebar_item(item, boundary)
-    st.sidebar.markdown('<div class="sidebar-section-label">Recents</div>', unsafe_allow_html=True)
+    st.sidebar.markdown('<div class="sidebar-section-label">Recent</div>', unsafe_allow_html=True)
     if not recent_items:
         st.sidebar.caption("No analyses yet.")
     for item in recent_items[:30]:
         _sidebar_item(item, boundary)
 
-    st.sidebar.markdown('<div class="sidebar-section-label">Workspace</div>', unsafe_allow_html=True)
-    st.sidebar.caption("📊 Dashboard  ·  📈 Analytics  ·  🧠 AI Insights")
-    st.sidebar.caption("📉 Visualizations  ·  ⚙ Settings")
-    if boundary.principal.is_admin:
-        _render_admin_panel(boundary)
     if not auth_enabled():
         st.sidebar.caption("Single-user mode (AUTH_ENABLED=false)")
-    st.sidebar.markdown('<div class="sidebar-section-label">Settings</div>', unsafe_allow_html=True)
-    if st.sidebar.button("Clear history", use_container_width=True):
-        st.session_state["confirm_clear"] = True
-    if st.session_state.get("confirm_clear"):
-        st.sidebar.warning("Delete all saved analysis history in your workspace?")
-        if st.sidebar.button("Confirm clear", key="confirm_clear_button"):
-            boundary.clear_projects()
-            st.session_state.pop("confirm_clear")
-            st.session_state.pop("active_project_id", None)
-            st.rerun()
 
+    st.sidebar.divider()
+    if has_permission(boundary.principal.role, "user.manage"):
+        if st.sidebar.button("Team", use_container_width=True):
+            st.session_state["page"] = "team"
+            st.rerun()
+    if st.sidebar.button("Settings", use_container_width=True):
+        st.session_state["page"] = "settings"
+        st.rerun()
+
+    tenant = ACCESS.tenants.get(boundary.principal.tenant_id) or {}
+    org_name = tenant.get("name") or boundary.principal.tenant_id
     display_name = boundary.principal.display_name or boundary.principal.username
     initials = "".join(word[0] for word in display_name.split() if word)[:2].upper() or "U"
     st.sidebar.markdown(
         f'<div class="sidebar-profile"><div class="sidebar-profile-avatar">{initials}</div>'
         f'<div><div class="sidebar-profile-name">{html.escape(display_name)}</div>'
-        f'<div class="sidebar-profile-plan">{boundary.principal.role} · tenant {html.escape(boundary.tenant_id)}</div></div></div>',
+        f'<div class="sidebar-profile-plan">{html.escape(boundary.principal.role)} · {html.escape(org_name)}</div></div></div>',
         unsafe_allow_html=True,
     )
     if auth_enabled() and st.sidebar.button("Sign out", use_container_width=True):
-        for key in ("principal", "active_project_id", "analysis_key", "analysis_job_id", "df", "analysis", "insights", "project_id"):
+        for key in ("principal", "active_project_id", "analysis_key", "analysis_job_id", "df", "analysis", "insights", "project_id", "page"):
             st.session_state.pop(key, None)
         st.rerun()
 
 
 def _render_saved_controls(project_id: str, project: Dict[str, Any], boundary: SecurityBoundary) -> None:
-    if st.button("Rename project"):
-        st.session_state["rename_project"] = True
+    can_write = has_permission(boundary.principal.role, "project.write")
+    can_delete = has_permission(boundary.principal.role, "project.delete")
+    cols = st.columns(4)
+    with cols[0]:
+        if can_write and st.button("Rename", use_container_width=True):
+            st.session_state["rename_project"] = True
+    with cols[1]:
+        if can_write and st.button("Unpin" if project.get("pinned") else "Pin", use_container_width=True):
+            boundary.set_pinned(project_id, not project.get("pinned"))
+            st.rerun()
+    with cols[2]:
+        if can_write and st.button("Archive", use_container_width=True):
+            boundary.set_archived(project_id, True)
+            st.session_state.pop("active_project_id", None)
+            st.rerun()
+    with cols[3]:
+        if can_delete and st.button("Delete", use_container_width=True):
+            st.session_state["confirm_delete_project"] = True
     if st.session_state.get("rename_project"):
         new_name = st.text_input("Project name", value=project.get("name", ""))
         if st.button("Save name"):
             boundary.rename_project(project_id, new_name.strip() or project["name"])
             st.session_state.pop("rename_project")
+            st.rerun()
+    if st.session_state.get("confirm_delete_project"):
+        st.warning("Delete this analysis? This can't be undone.")
+        if st.button("Confirm delete"):
+            _delete_project(boundary, project, project_id)
+            st.session_state.pop("confirm_delete_project")
+            st.session_state.pop("active_project_id", None)
             st.rerun()
 
 
@@ -525,10 +1051,79 @@ def _render_chat_analyst(df: pd.DataFrame, file_key: str, boundary: SecurityBoun
     if st.session_state.get("confirm_delete"):
         st.warning("Delete this analysis?")
         if st.button("Confirm delete"):
-            boundary.delete_project(st.session_state.get("project_id"))
+            open_id = st.session_state.get("project_id")
+            project = boundary.get_project(open_id) or {"id": open_id}
+            _delete_project(boundary, project, open_id)
             st.session_state.pop("active_project_id", None)
             st.session_state.pop("confirm_delete")
             st.rerun()
+
+
+def _render_settings_page(boundary: SecurityBoundary) -> None:
+    st.header("Settings")
+    st.subheader("History")
+    st.write("Delete all saved analyses in your workspace. This cannot be undone.")
+    if st.button("Clear history"):
+        st.session_state["confirm_clear"] = True
+    if st.session_state.get("confirm_clear"):
+        st.warning("Delete all saved analysis history in your workspace?")
+        confirm_col, cancel_col = st.columns(2)
+        with confirm_col:
+            if st.button("Confirm clear"):
+                boundary.clear_projects()
+                st.session_state.pop("confirm_clear")
+                st.session_state.pop("active_project_id", None)
+                st.rerun()
+        with cancel_col:
+            if st.button("Cancel"):
+                st.session_state.pop("confirm_clear")
+                st.rerun()
+
+
+def _render_home(boundary: SecurityBoundary):
+    """Centered landing page; the uploader always renders so widget state persists."""
+    _, center, _ = st.columns([1, 2.4, 1])
+    with center:
+        workspace_active = "df" in st.session_state and bool(st.session_state.get("analysis_key"))
+        if not workspace_active:
+            st.header("Start a new analysis")
+            st.write("Upload a dataset and we'll build the dashboard, charts and insights.")
+            projects = boundary.list_projects()
+            recent = next((item for item in projects if not item.get("pinned")), projects[0] if projects else None)
+            if recent is not None:
+                with st.container(border=True):
+                    resume_col, open_col = st.columns([5, 1])
+                    with resume_col:
+                        st.markdown(
+                            f"**Pick up where you left off:** {escape_markdown(recent['name'])} · {recent['rows']:,} rows",
+                        )
+                    with open_col:
+                        if st.button("Open", key="resume_latest"):
+                            st.session_state["active_project_id"] = recent["id"]
+                            st.session_state["page"] = "home"
+                            st.rerun()
+        uploaded_file = st.file_uploader(
+            "Upload a dataset",
+            type=["csv", "xlsx", "xls"],
+            max_upload_size=200,
+            help="CSV, XLSX or XLS — up to 200 MB. Files are processed locally.",
+            key=f"dataset_upload_{st.session_state.get('uploader_nonce', 0)}",
+        )
+        if not workspace_active:
+            features = [
+                ("Dashboard", "Dataset profile, preview and key metrics at a glance."),
+                ("Analytics", "Data quality checks, column type fixes and statistics."),
+                ("AI Insights", "Automated insights, claim verification and a chat analyst."),
+                ("Visualizations", "Generated charts plus HTML/PDF and data exports."),
+            ]
+            for column, (title, description) in zip(st.columns(4), features):
+                with column:
+                    st.markdown(
+                        f'<div class="feature-card"><strong>{html.escape(title)}</strong>'
+                        f'<p>{html.escape(description)}</p></div>',
+                        unsafe_allow_html=True,
+                    )
+    return uploaded_file
 
 
 def main() -> None:
@@ -545,6 +1140,15 @@ def main() -> None:
     )
 
     _render_sidebar(boundary)
+    if st.session_state.get("pending_delete_project"):
+        _dialog_delete_project()
+    page = st.session_state.get("page", "home")
+    if page == "team" and has_permission(boundary.principal.role, "user.manage"):
+        _render_team_page(boundary)
+        return
+    if page == "settings":
+        _render_settings_page(boundary)
+        return
     active_id = st.session_state.get("active_project_id")
     if active_id:
         project = boundary.get_project(active_id)
@@ -552,19 +1156,10 @@ def main() -> None:
             _render_saved_project(project)
             _render_saved_controls(active_id, project, boundary)
             return
+        st.session_state.pop("active_project_id", None)
 
-    st.markdown(
-        '<div class="hero"><div class="eyebrow">AI Powered Analytics</div>'
-        '<h1>Turn raw data into decisions.</h1>'
-        '<p>Upload a dataset and get a complete, local-first analysis workspace for your team.</p>'
-        '<div class="status-row"><span class="status">CSV · XLSX · XLS</span>'
-        '<span class="status">Local processing</span><span class="status success">Secure workspace</span></div></div>',
-        unsafe_allow_html=True,
-    )
-    uploaded_file = st.file_uploader("Upload a CSV or Excel dataset", type=["csv", "xlsx", "xls"])
+    uploaded_file = _render_home(boundary)
     if uploaded_file is None:
-        st.markdown('<div class="section-kicker">Workspace ready</div>', unsafe_allow_html=True)
-        st.info("Drop a dataset above to begin your analysis.")
         return
 
     file_key = _file_key(uploaded_file)
@@ -615,7 +1210,12 @@ def main() -> None:
                 "claim_validation": result.get("claim_validation", []),
                 "project_id": result["project_id"],
                 "analysis_key": file_key,
+                "filename": uploaded_file.name,
+                "file_size": uploaded_file.size,
+                "workspace_section": "Dashboard",
             })
+            st.session_state.pop("dtype_choices", None)
+            st.session_state.pop("preview_state", None)
         else:
             project_id = (job.get("result_metadata") or {}).get("project_id")
             if project_id:
@@ -627,75 +1227,141 @@ def main() -> None:
     analysis = st.session_state["analysis"]
     profile, issues, stats, charts = analysis["profile"], analysis["issues"], analysis["stats"], analysis["charts"]
     missing_total = sum(profile["missing_values"].values())
-    st.markdown(
-        f'<div class="hero"><div class="eyebrow">Dataset analyzed</div><h1>{html.escape(uploaded_file.name)}</h1>'
-        f'<p>{profile["rows"]:,} records across {profile["columns"]:,} fields · {uploaded_file.size / 1024 / 1024:.1f} MB</p>'
-        '<div class="status-row"><span class="status success">● Analysis complete</span>'
-        '<span class="status">AI insights ready</span></div></div>', unsafe_allow_html=True,
-    )
-    kpi_columns = st.columns(6)
-    for column, label, value, icon in zip(
-        kpi_columns,
-        ["Total rows", "Total columns", "Missing values", "Duplicate rows", "Numeric columns", "Categorical columns"],
-        [profile["rows"], profile["columns"], missing_total, profile.get("duplicate_rows", 0), len(profile.get("numeric_columns", [])), len(profile.get("categorical_columns", []))],
-        ["↕", "▦", "∅", "⧉", "#", "Aa"],
-    ):
-        with column:
-            _metric_card(label, value, icon)
+    title_col, preview_col = st.columns([5, 1])
+    with title_col:
+        st.subheader(uploaded_file.name)
+        st.caption(
+            f'{profile["rows"]:,} records · {profile["columns"]:,} fields · '
+            f'{uploaded_file.size / 1024 / 1024:.1f} MB'
+        )
+    with preview_col:
+        st.write("")
+        if st.button("Preview data", key="preview_data_button"):
+            _dialog_data_preview()
 
-    overview_tab, quality_tab, stats_tab, insights_tab, charts_tab, chat_tab, export_tab = st.tabs(
-        ["📊 Overview", "🔍 Quality", "📈 Analysis", "🧠 AI Insights", "📉 Visualizations", "💬 AI Chat Analyst", "📥 Export"]
+    section = st.segmented_control(
+        "Section",
+        ["Dashboard", "Analytics", "AI Insights", "Visualizations"],
+        default="Dashboard",
+        key="workspace_section",
+        label_visibility="collapsed",
+        width="stretch",
     )
 
-    with overview_tab:
+    if section == "Dashboard":
+        numeric_count = len(profile.get("numeric_columns", []))
+        categorical_count = len(profile.get("categorical_columns", []))
+        duplicate_count = int(profile.get("duplicate_rows", 0) or 0)
+        kpi_cards = [
+            ("Rows", profile["rows"], None),
+            ("Columns", profile["columns"], "columns"),
+            ("Missing values", missing_total, "missing" if missing_total else None),
+            ("Duplicates", duplicate_count, "duplicates" if duplicate_count else None),
+            ("Numeric", numeric_count, "numeric" if numeric_count else None),
+            ("Categorical", categorical_count, "categorical" if categorical_count else None),
+        ]
+        kpi_columns = st.columns(6)
+        for column, (label, value, detail_kind) in zip(kpi_columns, kpi_cards):
+            with column:
+                _metric_card(label, value)
+                if detail_kind is not None and st.button("View details", key=f"kpi_{detail_kind}", use_container_width=True):
+                    if detail_kind == "columns":
+                        st.session_state["column_filter"] = None
+                        _dialog_columns()
+                    elif detail_kind == "missing":
+                        _dialog_missing_values()
+                    elif detail_kind == "duplicates":
+                        _dialog_duplicates()
+                    elif detail_kind in ("numeric", "categorical", "datetime"):
+                        st.session_state["column_filter"] = detail_kind
+                        _dialog_columns()
         st.markdown('<div class="section-kicker">Dataset profile</div>', unsafe_allow_html=True)
-        _profile_cards(profile)
+        _profile_cards_interactive(profile)
         st.markdown('<div class="section-kicker">Data preview</div>', unsafe_allow_html=True)
-        preview_search = st.text_input("Search rows", placeholder="Search values in the preview", key="preview_search")
-        preview_columns = st.multiselect("Visible columns", list(df.columns), default=list(df.columns), key="preview_columns")
+        preview_state = st.session_state.get("preview_state", {})
+        stored_columns = preview_state.get("columns")
+        if stored_columns is None:
+            stored_columns = list(df.columns)
+        else:
+            stored_columns = [c for c in stored_columns if c in df.columns]
+        page_size_options = [25, 50, 100]
+        stored_page_size = preview_state.get("page_size", 50)
+        page_size_index = page_size_options.index(stored_page_size) if stored_page_size in page_size_options else 1
+        preview_search = st.text_input(
+            "Search rows",
+            value=preview_state.get("search", ""),
+            placeholder="Search values in the preview",
+            key="preview_search",
+        )
+        preview_columns = st.multiselect("Visible columns", list(df.columns), default=stored_columns, key="preview_columns")
         preview = df[preview_columns] if preview_columns else df.iloc[:, 0:0]
         if preview_search.strip() and not preview.empty:
             mask = preview.astype(str).apply(lambda col: col.str.contains(preview_search.strip(), case=False, na=False)).any(axis=1)
             preview = preview[mask]
-        page_size = st.selectbox("Rows per page", [25, 50, 100], index=1, key="preview_page_size")
+        page_size = st.selectbox("Rows per page", page_size_options, index=page_size_index, key="preview_page_size")
         page_count = max(1, math.ceil(len(preview) / page_size))
-        page = st.number_input("Page", min_value=1, max_value=page_count, value=1, step=1, key="preview_page")
+        stored_page = preview_state.get("page", 1)
+        page = st.number_input(
+            "Page",
+            min_value=1,
+            max_value=page_count,
+            value=min(max(1, int(stored_page)), page_count),
+            step=1,
+            key="preview_page",
+        )
+        st.session_state["preview_state"] = {
+            "search": preview_search,
+            "columns": list(preview_columns),
+            "page_size": page_size,
+            "page": page,
+        }
         start = (page - 1) * page_size
         st.caption(f"Showing {min(len(preview), start + 1):,}-{min(len(preview), start + page_size):,} of {len(preview):,} matching rows")
         st.dataframe(preview.iloc[start:start + page_size], width="stretch", hide_index=True)
 
-    with quality_tab:
+    elif section == "Analytics":
         st.markdown('<div class="section-kicker">Data health</div>', unsafe_allow_html=True)
         completeness = max(0.0, 100.0 * (1 - missing_total / max(1, profile["rows"] * profile["columns"])))
         health = max(0.0, completeness - min(25.0, len(issues) * 5.0))
         quality_columns = st.columns(3)
-        for column, label, value, icon in zip(quality_columns, ["Completeness", "Health score", "Quality issues"], [completeness, health, len(issues)], ["◔", "♥", "!"]):
+        for column, label, value in zip(quality_columns, ["Completeness", "Health score", "Quality issues"], [completeness, health, len(issues)]):
             with column:
-                _metric_card(label, f"{value:.1f}%" if isinstance(value, float) else value, icon)
+                _metric_card(label, f"{value:.1f}%" if isinstance(value, float) else value)
         st.progress(completeness / 100, text=f"Data completeness · {completeness:.1f}%")
         if issues:
-            for issue in issues:
-                st.warning(f"{issue['type']}: {issue['message']}")
+            for issue_index, issue in enumerate(issues):
+                issue_col, button_col = st.columns([5, 1])
+                with issue_col:
+                    st.warning(f"{issue['type']}: {issue['message']}")
+                if _issue_has_row_details(issue, df):
+                    with button_col:
+                        if st.button("View details", key=f"issue_{issue_index}"):
+                            st.session_state["issue_index"] = issue_index
+                            _dialog_issue_details()
         else:
             st.success("No quality issues detected.")
         st.markdown('<div class="section-kicker">Fix data types</div>', unsafe_allow_html=True)
         st.caption("Review auto-detected types and apply corrections without re-uploading the dataset.")
 
-    # Show feedback from the previous apply click after the rerun.
-    last_summary = st.session_state.pop("dtype_change_summary", None)
-    last_skipped = st.session_state.pop("dtype_change_skipped", None)
-    if last_summary:
-        st.success("✅ Data types updated:\n\n" + "\n".join(f"- **{line}**" for line in last_summary))
-    if last_skipped:
-        for column, note in last_skipped.items():
-            st.warning(f"{column}: {note}")
+        # Show feedback from the previous apply click after the rerun.
+        last_summary = st.session_state.pop("dtype_change_summary", None)
+        last_skipped = st.session_state.pop("dtype_change_skipped", None)
+        if last_summary:
+            st.success("Data types updated:\n\n" + "\n".join(f"- **{line}**" for line in last_summary))
+        if last_skipped:
+            for column, note in last_skipped.items():
+                st.warning(f"{column}: {note}")
 
-    with st.form("dtype_form"):
         selections: Dict[str, str] = {}
+        stored_choices = st.session_state.get("dtype_choices", {})
         cols = st.columns(3)
         for i, column in enumerate(df.columns):
             suggested = suggest_dtype(column, df[column])
-            default_index = DTYPE_OPTIONS.index(suggested) if suggested in DTYPE_OPTIONS else 0
+            choice = stored_choices.get(column)
+            if choice in DTYPE_OPTIONS:
+                default_index = DTYPE_OPTIONS.index(choice)
+            else:
+                default_index = DTYPE_OPTIONS.index(suggested) if suggested in DTYPE_OPTIONS else 0
             with cols[i % 3]:
                 selections[column] = st.selectbox(
                     f"{column}  ({df[column].dtype})",
@@ -703,29 +1369,29 @@ def main() -> None:
                     index=default_index,
                     key=f"dtype_{column}",
                 )
-        apply_clicked = st.form_submit_button("Apply changes")
+        st.session_state["dtype_choices"] = dict(selections)
+        apply_clicked = st.button("Apply changes")
 
-    if apply_clicked:
-        changes = {col: val for col, val in selections.items() if val != "Keep as-is"}
-        if changes:
-            with st.spinner(f"Applying changes to {len(changes)} column(s)..."):
-                old_dtypes = {col: str(df[col].dtype) for col in changes}
-                new_df, skip_notes = apply_dtype_changes(df, changes)
-                st.session_state["df"] = new_df
-                st.session_state["analysis"] = _analyze(new_df)
+        if apply_clicked:
+            changes = {col: val for col, val in selections.items() if val != "Keep as-is"}
+            if changes:
+                with st.spinner(f"Applying changes to {len(changes)} column(s)..."):
+                    old_dtypes = {col: str(df[col].dtype) for col in changes}
+                    new_df, skip_notes = apply_dtype_changes(df, changes)
+                    st.session_state["df"] = new_df
+                    st.session_state["analysis"] = _analyze(new_df, cache_scope(boundary.principal))
 
-            summary = [
-                f"{col}: {old_dtypes[col]} → {new_df[col].dtype}"
-                for col in changes
-                if col not in skip_notes
-            ]
-            st.session_state["dtype_change_summary"] = summary
-            st.session_state["dtype_change_skipped"] = skip_notes
-            st.rerun()
-        else:
-            st.info("No changes selected.")
+                summary = [
+                    f"{col}: {old_dtypes[col]} → {new_df[col].dtype}"
+                    for col in changes
+                    if col not in skip_notes
+                ]
+                st.session_state["dtype_change_summary"] = summary
+                st.session_state["dtype_change_skipped"] = skip_notes
+                st.rerun()
+            else:
+                st.info("No changes selected.")
 
-    with stats_tab:
         st.markdown('<div class="section-kicker">Statistical analysis</div>', unsafe_allow_html=True)
         stats_table = build_stats_table(df)
         if stats_table:
@@ -742,10 +1408,10 @@ def main() -> None:
                 st.write(f"**{key.replace('_', ' ').title()}**")
                 st.write(value)
 
-    with insights_tab:
+    elif section == "AI Insights":
         st.markdown('<div class="section-kicker">Executive intelligence</div>', unsafe_allow_html=True)
         _insight_sections(st.session_state.get("insights", ""), st.session_state.get("evidence_ledger"))
-        
+
         # Show claim validation results if available
         claim_validation = st.session_state.get("claim_validation", [])
         if claim_validation:
@@ -753,17 +1419,20 @@ def main() -> None:
             errors = [v for v in claim_validation if v.get("severity") == "error"]
             warnings = [v for v in claim_validation if v.get("severity") == "warning"]
             if errors:
-                st.error(f"⚠️ {len(errors)} claim(s) could not be verified against deterministic evidence:")
+                st.error(f"{len(errors)} claim(s) could not be verified against deterministic evidence:")
                 for err in errors:
                     st.markdown(f"- {escape_markdown(err.get('message', 'Unknown validation error'))}")
             elif warnings:
-                st.warning(f"⚠️ {len(warnings)} claim(s) have minor verification issues:")
+                st.warning(f"{len(warnings)} claim(s) have minor verification issues:")
                 for warn in warnings:
                     st.markdown(f"- {escape_markdown(warn.get('message', 'Unknown validation warning'))}")
             else:
-                st.success("✓ All AI-generated claims verified against deterministic evidence.")
+                st.success("All AI-generated claims verified against deterministic evidence.")
 
-    with charts_tab:
+        st.markdown('<div class="section-kicker">Conversational analysis</div>', unsafe_allow_html=True)
+        _render_chat_analyst(df, file_key, boundary)
+
+    else:
         st.markdown('<div class="section-kicker">Visualization center</div>', unsafe_allow_html=True)
         if charts:
             st.caption("Explore generated charts and download any view for your next briefing.")
@@ -779,11 +1448,6 @@ def main() -> None:
         else:
             st.info("No visualizations were generated for this dataset.")
 
-    with chat_tab:
-        st.markdown('<div class="section-kicker">Conversational analysis</div>', unsafe_allow_html=True)
-        _render_chat_analyst(df, file_key, boundary)
-
-    with export_tab:
         st.markdown('<div class="section-kicker">Export center</div>', unsafe_allow_html=True)
         st.caption("Take cleaned data, reports, and insights into your next workflow.")
         if st.button("Generate HTML/PDF report", use_container_width=True):

@@ -51,10 +51,10 @@ def enforce_retention(
     for item in expired:
         dataset_id = item["dataset_id"]
         try:
-            storage.delete(dataset_id)
+            storage.delete(dataset_id, tenant_id=item.get("tenant_id"))
         except Exception:
             pass
-        repo.delete(dataset_id)
+        repo.delete(dataset_id, tenant_id=item.get("tenant_id"))
         purged.append(dataset_id)
     return purged
 
